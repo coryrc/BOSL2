@@ -9,9 +9,13 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Basic Modeling
-// FileSummary: Create and draw 2D and 3D paths: arc, helix, turtle graphics
+// FileTitle: Drawing
+// FileSummary: Draw paths and regions as lines of specified width. Compute paths: arc, helix, turtle graphics
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_DRAWING = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: drawing.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 
 // Section: Line Drawing
@@ -22,8 +26,8 @@
 // Topics: Paths (2D), Paths (3D), Drawing Tools
 // See Also: dashed_stroke(), offset_stroke(), path_sweep()
 // Usage:
-//   stroke(path, [width], [closed], [endcaps], [endcap_width], [endcap_length], [endcap_extent], [trim]);
-//   stroke(path, [width], [closed], [endcap1], [endcap2], [endcap_width1], [endcap_width2], [endcap_length1], [endcap_length2], [endcap_extent1], [endcap_extent2], [trim1], [trim2]);
+//   stroke(path, [width], [closed], [endcaps=], [endcap_width=], [endcap_length=], [endcap_extent=], [trim=], [align_faces=]);
+//   stroke(path, [width], [closed], [endcap1=], [endcap2=], [endcap_width1=], [endcap_width2=], [endcap_length1=], [endcap_length2=], [endcap_extent1=], [endcap_extent2=], [trim1=], [trim2=], [align_faces=]);
 // Description:
 //   Draws a 2D or 3D path with a given line width.  Joints and each endcap can be replaced with
 //   various marker shapes, and can be assigned different colors.  If passed a region instead of
@@ -32,14 +36,40 @@
 //   When drawing a closed path or region, there are no endcaps, so you cannot give the endcap parameters. 
 //   To facilitate debugging, stroke() accepts "paths" that have a single point.  These are drawn with
 //   the style of endcap1, but have their own scale parameter, `singleton_scale`, which defaults to 2
-//   so that singleton dots with endcap "round" are clearly visible.
+//   so that singleton dots with endcap "round" are clearly visible.  In 2D round singletons are circles;
+//   in 3D they are spheres.  An explicit "butt" singleton uses
+//   the "square" profile: a square in 2D, a cylinder in 3D, or an extruded marker
+//   when endcap_angle is specified. Setting the endcap to false suppresses the singleton marker.
 //   .
-//   In 2d the stroke module works by creating a sequence of rectangles (or trapezoids if line width varies) and
-//   filling in the gaps with rounded wedges.  This is fast and produces a good result.  In 3d the modules
-//   creates a cylinders (or cones) and fills the gaps with rounded wedges made using rotate_extrude.  This process is slow for
-//   long paths due to the 3d unions, and the faces on sequential cylinders may not line up.  In many cases, {{path_sweep()}} is
-//   a better choice, both running faster and producing superior output, when working in three dimensions. 
-// Figure(Med,NoAxes,2D,VPR=[0,0,0],VPD=255): Endcap Types
+//   In 2D, `stroke()` joins rectangles or trapezoids with round (the default) or flat wedges (`joints="round"` and
+//   `joints="square"` respectively).  In 3D it
+//   joins cylinders or cones with polygonal joint wedges.  The 3D body and spun markers
+//   share a circular facet count based on the smallest path width, rounded
+//   up to a multiple of four.  The default `joints="round"` in 3D gives a circular rounding at
+//   bends and `joints="square"` gives single facet joints.  Very short, thick segments and near reversals
+//   may give poor results.
+//   .
+//   Closed 3D paths often arrive back at the start with a twist mismatch between the
+//   facets of the stroke.  To correct for this, the segments are twisted by the smallest
+//   amount to create a clean joint taking account the number of facets.  This means a facet
+//   doesn't necessarily join back to itself.  
+//   With align_faces=true, the full twist is chosen so the faces return to themselves at the joint, 
+//   which will typically require more twist.  This option has no effect on open or 2D paths. 
+//   This also affects the orientation of joint markers.  
+//   .
+//   The `stroke()` module works by constructing a union of segments and joint wedges, which may be slow in 3D.
+//   This enables it to cleanly handle sharp corners and global self-intersections.  If your 3D path has many short
+//   segments and no extreme corners or global interseections it may be better to use {{path_sweep()}}.
+//   .
+//   This module has many parameters for tuning its behavior describe below in the argument list.
+//   Parameters begining with `dots_` provide shared settings for both joints and endcaps.  Corresponding
+//   `joint_` and `endcap_` parameters override them.  The joints and endcaps can be chosen from a list of
+//   standard shapes or you can give custom 2D polygons.
+//   .
+//   Especially with closed shapes which create twist, the stroke() may have degenerate polygons which
+//   do not export properly in STL files.  If this occurs use 3MF instead.  
+//   
+// Figure(Med,NoAxes,2D,VPR=[0,0,0],VPD=255): Joing and endcap Types
 //   cap_pairs = [
 //       ["butt",  "chisel" ],
 //       ["round", "square" ],
@@ -62,10 +92,11 @@
 //   }
 // Arguments:
 //   path = The path to draw along.
-//   width = The width of the line to draw.  If given as a list of widths, (one for each path point), draws the line with varying thickness to each point.
-//   closed = If true, draw an additional line from the end of the path to the start.
-//   joints  = Specifies the joint shape for each joint of the line.  If a 2D polygon is given, use that to draw custom joints.
-//   endcaps = Specifies the endcap type for both ends of the line.  If a 2D polygon is given, use that to draw custom endcaps.
+//   width = The width of the line to draw. If given as a list of widths (one for each path point), draws the line with varying thickness. Default: 1
+//   closed = If true, draw an additional line from the end of the path to the start. Default: true for regions, false for paths
+//   ---
+//   joints = Specifies the joint shape for each joint of the line: "round" and "square" give round and flat joints, respectively.  The various endcap shapes can also be given for joints.  In 2D if if a polygon is given, draw that.  In 3D if a polygon is given it is rotated or extruded based on the value of `joint_angle`.  Values of "butt" or `false` give no joint between the segments.  Default: "round"
+//   endcaps = Specifies the endcap type for both ends of the line. If a 2D polygon is given, use that to draw custom endcaps. Default: "round"
 //   endcap1 = Specifies the endcap type for the start of the line.  If a 2D polygon is given, use that to draw a custom endcap.
 //   endcap2 = Specifies the endcap type for the end of the line.  If a 2D polygon is given, use that to draw a custom endcap.
 //   dots = Specifies both the endcap and joint types with one argument.  If given `true`, sets both to "dot".  If a 2D polygon is given, uses that to draw custom dots.
@@ -84,14 +115,14 @@
 //   endcap_extent1 = Extents length of starting endcap, in multiples of the line width.
 //   endcap_extent2 = Extents length of ending endcap, in multiples of the line width.
 //   dots_extent = Extents length of both joints and endcaps, in multiples of the line width.
-//   joint_angle = Extra rotation given to joint shapes, in degrees.  If not given, the shapes are fully spun (for 3D lines).
-//   endcap_angle = Extra rotation given to endcaps, in degrees.  If not given, the endcaps are fully spun (for 3D lines).
-//   endcap_angle1 = Extra rotation given to a starting endcap, in degrees.  If not given, the endcap is fully spun (for 3D lines).
-//   endcap_angle2 = Extra rotation given to a ending endcap, in degrees.  If not given, the endcap is fully spun (for 3D lines).
-//   dots_angle = Extra rotation given to both joints and endcaps, in degrees.  If not given, the endcap is fully spun (for 3D lines).
-//   trim = Trim the the start and end line segments by this much, to keep them from interfering with custom endcaps.
-//   trim1 = Trim the the starting line segment by this much, to keep it from interfering with a custom endcap.
-//   trim2 = Trim the the ending line segment by this much, to keep it from interfering with a custom endcap.
+//   dots_angle = If not set, joint and endcap shapes in 2D are rotated to match the direction of the stroke and in 3D joint and endcap shapes are revolved into round surfaces, using only the right half of a specificed polygon.  If you specify a numeric value then in 2D it gives an absolute rotation angle for the polygon: all joints and endcaps will be oriented the same way independently of the direction of the stroke.  In 3D a numeric value gives a rotation applied to your polygon before the full polygon (both halves) is linearly extruded into the joint/endcap shape.  In 3D the shape is still oriented along the direction of the stroke.  Does not affect "round" or "square" joints.
+//   joint_angle = Set or override dots_angle for joints.
+//   endcap_angle = Set or override dots_angle for endcaps.
+//   endcap_angle1 = Set or override dots_angle for starting endcap.
+//   endcap_angle2 = Set or override dots_angle for ending endcap.
+//   trim = Trim both ends, in multiples of appropriate line width, to avoid interference with custom endcaps.
+//   trim1 = Trim the start, in multiples of starting line width, to avoid interference with a custom endcap.
+//   trim2 = Trim the end, in multiples of ending line width, to avoid interference with a custom endcap.
 //   color = If given, sets the color of the line segments, joints and endcap.
 //   endcap_color = If given, sets the color of both endcaps.  Overrides `color=` and `dots_color=`.
 //   endcap_color1 = If give, sets the color of the starting endcap.  Overrides `color=`, `dots_color=`,  and `endcap_color=`.
@@ -99,7 +130,8 @@
 //   joint_color = If given, sets the color of the joints.  Overrides `color=` and `dots_color=`.
 //   dots_color = If given, sets the color of the endcaps and joints.  Overrides `color=`.
 //   singleton_scale = Change the scale of the endcap shape drawn for singleton paths.  Default: 2.  
-//   convexity = Max number of times a line could intersect a wall of an endcap.
+//   convexity = Max number of times a line could intersect a wall of an endcap. Default: 10
+//   align_faces = For closed 3D paths, require each face to return to itself after one circuit. If false, use the cross section's rotational symmetry to minimize twist, allowing faces to cycle into one another. Setting true may require more twist. Ignored for open paths and 2D paths. Default: false
 // Example(2D): Drawing a Path
 //   path = [[0,100], [100,100], [200,0], [100,-100], [100,0]];
 //   stroke(path, width=20);
@@ -124,6 +156,9 @@
 //   stroke([square(40)], width=18, joints="square");
 // Example(2D): Setting `joints="butt"` does not draw any transitions, just rectangular strokes for each segment, meeting at their centers:
 //   stroke([square(40)], width=18, joints="butt");
+// Example: Flat Outside Joints on a 3D Path
+//   path = [[0,0,0], [20,0,0], [20,20,10], [0,25,5]];
+//   stroke(path, width=3, joints="square", $fn=16);
 // Example(2D): Joints and Endcaps
 //   path = [for (a=[0:30:360]) [a-180, 60*sin(a)]];
 //   stroke(path, width=8, joints="dot", endcaps="arrow2");
@@ -183,21 +218,22 @@ function stroke(
     endcap_angle,  endcap_angle1,  endcap_angle2,  joint_angle,  dots_angle,
     endcap_color,  endcap_color1,  endcap_color2,  joint_color,  dots_color, color,
     trim, trim1, trim2, singleton_scale=2,
-    convexity=10
+    convexity=10, align_faces=false
 ) = no_function("stroke");
 
 
 module stroke(
     path, width=1, closed,
-    endcaps,       endcap1,        endcap2,        joints,       dots,
+    _named, endcaps,       endcap1,        endcap2,        joints,       dots,
     endcap_width,  endcap_width1,  endcap_width2,  joint_width,  dots_width,
     endcap_length, endcap_length1, endcap_length2, joint_length, dots_length,
     endcap_extent, endcap_extent1, endcap_extent2, joint_extent, dots_extent,
     endcap_angle,  endcap_angle1,  endcap_angle2,  joint_angle,  dots_angle,
     endcap_color,  endcap_color1,  endcap_color2,  joint_color,  dots_color, color,
     trim, trim1, trim2, singleton_scale=2,
-    convexity=10
+    convexity=10, align_faces=false
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     no_children($children);
     module setcolor(clr) {
         if (clr==undef) {
@@ -230,12 +266,12 @@ module stroke(
 
     function _shape_path(cap,linewidth,w,l,l2) = (
         cap=="butt" || cap==false || cap==undef ? [] : 
-        cap=="round" || cap==true ? scale([w,l], p=circle(d=1, $fn=max(8, segs(w/2)))) :
+        cap=="round" || cap==true ? scale([w,l], p=circle(d=1, $fn=max(8, segs(w*linewidth/2)))) :
         cap=="chisel"?  scale([w,l], p=circle(d=1,$fn=4)) :
         cap=="diamond"? circle(d=w,$fn=4) :
         cap=="square"?  scale([w,l], p=square(1,center=true)) :
         cap=="block"?   scale([w,l], p=square(1,center=true)) :
-        cap=="dot"?     circle(d=w, $fn=max(12, segs(w*3/2))) :
+        cap=="dot"?     circle(d=w, $fn=max(8, segs(w*linewidth))) :
         cap=="x"?       [for (a=[0:90:270]) each rot(a,p=[[w+l/2,w-l/2]/2, [w-l/2,w+l/2]/2, [0,l/2]]) ] :
         cap=="cross"?   [for (a=[0:90:270]) each rot(a,p=[[l,w]/2, [-l,w]/2, [-l,l]/2]) ] :
         cap=="line"?    scale([w,l], p=square(1,center=true)) :
@@ -248,8 +284,11 @@ module stroke(
         assert(false, str("Invalid endcap: ",cap))
     ) * linewidth;
 
+    
+
     closed = default(closed, is_region(path));
     check1 = assert(is_bool(closed))
+             assert(is_bool(align_faces), "align_faces must be boolean")
              assert(!closed || num_defined([endcaps,endcap1,endcap2])==0, "Cannot give endcap parameter(s) with closed path or region");
 
     dots = dots==true? "dot" : dots;
@@ -262,7 +301,7 @@ module stroke(
       assert(is_bool(endcap2) || is_string(endcap2) || is_path(endcap2))
       assert(is_bool(joints)  || is_string(joints)  || is_path(joints));
 
-    endcap1_dflts = _shape_defaults(endcap1);
+    endcap1_dflts = _shape_defaults(endcap1=="butt" ? "square" : endcap1);
     endcap2_dflts = _shape_defaults(endcap2);
     joint_dflts   = _shape_defaults(joints);
 
@@ -281,6 +320,13 @@ module stroke(
     endcap_angle1 = first_defined([endcap_angle1, endcap_angle, dots_angle]);
     endcap_angle2 = first_defined([endcap_angle2, endcap_angle, dots_angle]);
     joint_angle = first_defined([joint_angle, dots_angle]);
+
+    endcap_color1 = first_defined([endcap_color1, endcap_color, dots_color, color]);
+    endcap_color2 = first_defined([endcap_color2, endcap_color, dots_color, color]);
+    joint_color = first_defined([joint_color, dots_color, color]);
+
+    // We want to allow "paths" with length 1, so we can't use the normal path/region checks
+    paths = is_matrix(path) ? [path] : path;
     
     check3 =
       assert(all_nonnegative([endcap_length1]))
@@ -293,30 +339,29 @@ module stroke(
       assert(is_undef(endcap_angle2)||is_finite(endcap_angle2))
       assert(is_undef(joint_angle)||is_finite(joint_angle))
       assert(all_positive([singleton_scale]))
-      assert(all_positive(width));
-      
-    endcap_color1 = first_defined([endcap_color1, endcap_color, dots_color, color]);
-    endcap_color2 = first_defined([endcap_color2, endcap_color, dots_color, color]);
-    joint_color = first_defined([joint_color, dots_color, color]);
+      assert(all_positive(width))
+      assert(is_list(paths),"The path argument must be a list of 2D or 3D points, or a region.");
 
-    // We want to allow "paths" with length 1, so we can't use the normal path/region checks
-    paths = is_matrix(path) ? [path] : path;
-    assert(is_list(paths),"The path argument must be a list of 2D or 3D points, or a region.");
-    attachable(two_d=len(path[0])==2)
-    {
-      for (path = paths) {
-          pathvalid = is_path(path,[2,3]) || same_shape(path,[[0,0]]) || same_shape(path,[[0,0,0]]);
-
-          check4 = assert(pathvalid,"The path argument must be a list of 2D or 3D points, or a region.")
+    // Checks inside attachable() give a long cascade in the traceback, so do them before if we can
+        
+    check4=
+        [for (path=paths)
+                   let(pathvalid = is_path(path,[2,3]) || same_shape(path,[[0,0]]) || same_shape(path,[[0,0,0]]))
+                   assert(pathvalid,"The path argument must be a list of 2D or 3D points, or a region.")
                    assert(is_num(width) || len(width)==len(path),
-                          "width must be a number or a vector the same length as the path (or all components of a region)");
-          path = deduplicate( closed? list_wrap(path) : path );
-          width = is_num(width)? [for (x=path) width]
-                : closed? list_wrap(width)
-                : width;
-          check4a=assert(len(width)==len(path), "path had duplicated points and width was given as a list: this is not allowd");
+                          "width must be a number or a vector the same length as the path (or all components of a region)")];
 
-          endcap_shape1 = _shape_path(endcap1, width[0], endcap_width1, endcap_length1, endcap_extent1);
+    attachable(two_d=paths!=[] && len(paths[0][0])==2, no_children=true)
+    {
+      for (input_path = paths) {
+          wrapped_path = closed ? list_wrap(input_path) : input_path;
+          path = deduplicate(wrapped_path);
+          width = is_num(width)? [for (x=path) width]
+                : len(wrapped_path)>len(input_path) ? [each width, width[0]]
+                : width;
+          check4a=assert(len(width)==len(path), "path had duplicated points and width was given as a list: this is not allowed");
+
+          endcap_shape1 = _shape_path(len(path)==1 && endcap1=="butt" ? "square" : endcap1, width[0], endcap_width1, endcap_length1, endcap_extent1);
           endcap_shape2 = _shape_path(endcap2, last(width), endcap_width2, endcap_length2, endcap_extent2);
 
           trim1 = width[0] * first_defined([
@@ -347,17 +392,17 @@ module stroke(
               } else {
                   // Endcap1
                   setcolor(endcap_color1) {
-                      translate(path[0]) {
-                          $fn = segs(width[0]/2);
+                      translate(path[0]) scale(singleton_scale) {
+                          $fn = segs(singleton_scale*width[0]/2);
                           if (is_undef(endcap_angle1)) {
-                              rotate_extrude(convexity=convexity) {
+                              rotate_extrude(convexity=convexity,angle=360) {
                                   right_half(planar=true) {
                                       polygon(endcap_shape1);
                                   }
                               }
                           } else {
                               rotate([90,0,endcap_angle1]) {
-                                  linear_extrude(height=max(widths[0],0.001), center=true, convexity=convexity) {
+                                  linear_extrude(height=max(width[0],0.001), center=true, convexity=convexity) {
                                       polygon(endcap_shape1);
                                   }
                               }
@@ -466,128 +511,263 @@ module stroke(
                     }
                   }
               } else {  // Three dimensional case
-                  rotmats = cumprod([
-                      for (i = idx(path2,e=-2)) let(
-                          vec1 = i==0? UP : unit(path2[i]-path2[i-1], UP),
-                          vec2 = unit(path2[i+1]-path2[i], UP)
+                  check_closed_width = assert(!closed || approx(width[0],last(width)),
+                      "A repeated endpoint on a closed 3D path must have the same width at both ends.");
+                  // Transport the frame on the untrimmed path.  This keeps a cap
+                  // on its original segment even when trimming crosses a corner.
+                  frame_path = closed ? path2 : path;
+                  path_rotmats = cumprod([
+                      for (i = idx(frame_path,e=-2)) let(
+                          vec1 = i==0? UP : unit(frame_path[i]-frame_path[i-1]),
+                          vec2 = unit(frame_path[i+1]-frame_path[i])
                       ) rot(from=vec1,to=vec2)
                   ]);
+                  cutseg = closed ? 0 : min(len(path_rotmats)-1,pathcut_su[0][0]);
+                  rotmats = closed ? path_rotmats : cumprod([
+                      for (i=idx(path2,e=-2)) let(v=path2[i+1]-path2[i])
+                          i==0 ? rot(from=path[cutseg+1]-path[cutseg],to=v)*path_rotmats[cutseg]
+                               : rot(from=path2[i]-path2[i-1],to=v)
+                  ]);
 
-                  sides = [
-                      for (i = idx(path2,e=-2))
-                      quantup(segs(max(widths[i],widths[i+1])/2),4)
-                  ];
+                  // All circular sections use one polygon, including endcaps.
+                  // Use the smallest original width so trimming does not change N.
+                  sides = quantup(segs(min(width)/2),4);
+                  circle_path = circle(r=1, $fn=sides);
+                  segcount = len(path2)-1-(closed?1:0);
+                  seglens = [for (i=[0:1:segcount-1]) norm(path2[i+1]-path2[i])];
+                  lengths = [0, each cumsum(seglens)];
 
-                  // Straight segments
+                  // The extra transported frame lies on the first segment.
+                  // Either close that frame exactly or allow the N-fold symmetry
+                  // of the polygon.  Apply one phase list to both body and joints.
+                  mismatch = closed ? transpose(last(rotmats))*rotmats[0] : ident(4);
+                  closure_angle = atan2(mismatch[1][0],mismatch[0][0]);
+                  symmetry = align_faces ? 1 : sides;
+                  correction = atan2(sin(symmetry*closure_angle),
+                                     cos(symmetry*closure_angle))/symmetry;
+                  // Suppress only numerical noise in the TOTAL correction, not
+                  // individual segment increments.  No minimum-twist batching.
+                  closure_twist = approx(correction,0) ? 0 : correction;
+                  twist_at = [for (s=lengths)
+                      closed ? closure_twist*s/last(lengths) : 0];
+
+                  // Miter clipping removes polygonal overruns at constant-width
+                  // joints.  At a tapered joint, keep both cone ends uncut: an
+                  // angle-bisector clip could otherwise remove exposed material.
+                  miter_overlap = 0;  // Can we get away with this?  If errors arise return to 1e-4
+                  wedge_joints = is_undef(joints) || joints=="round" || joints=="square";
+                  directions = [for (i=[0:1:segcount-1])
+                      unit(path2[i+1]-path2[i])];
+                  untapered = [for (i=[0:1:segcount-1])
+                      approx(widths[i],widths[i+1])];
+                  joint_planes = [for (i=[0:1:segcount])
+                      let(
+                          has_joint = wedge_joints && (closed || (i>0 && i<segcount)) &&
+                                      untapered[(i+segcount-1)%segcount] && untapered[i%segcount],
+                          before = directions[(i+segcount-1)%segcount],
+                          after = directions[i%segcount],
+                          bend_sine = norm(cross(before,after))
+                      )
+                      // Test the normalized cross product, not an acos-derived
+                      // angle: roundoff can make parallel vectors appear bent.
+                      !has_joint || approx(bend_sine,0)
+                          ? undef : unit(before+after)];
+
                   setcolor(color) {
-                      for (i = idx(path2,e=-2)) {
-                          dist = norm(path2[i+1] - path2[i]);
-                          w1 = widths[i]/2;
-                          w2 = widths[i+1]/2;
-                          $fn = sides[i];
-                          translate(path2[i]) {
-                              multmatrix(rotmats[i]) {
-                                  cylinder(r1=w1, r2=w2, h=dist, center=false);
+                      for (i=[0:1:segcount-1]) {
+                          dist = seglens[i];
+                          r1 = widths[i]/2;
+                          r2 = widths[i+1]/2;
+                          delta = twist_at[i+1]-twist_at[i];
+                          // Only the inner overrun is clipped; keep the outer
+                          // boundary section used by the joint wedge.
+                          extent = 2*(dist+max(r1,r2));
+                          _stroke_3d_miter_clip(path2[i], joint_planes[i],
+                              extent, widths[i]*miter_overlap)
+                          _stroke_3d_miter_clip(path2[i+1],
+                              is_undef(joint_planes[i+1]) ? undef : -joint_planes[i+1],
+                              extent, widths[i+1]*miter_overlap)
+                          translate(path2[i])
+                              multmatrix(rotmats[i]*zrot(twist_at[i])) {
+                                  if (delta!=0) {
+                                      // linear_extrude twist has the opposite sign
+                                      // to zrot.  Keep the exact section at each end.
+                                      // Preserving faces can require more twist;
+                                      // limit each slice to half a facet interval.
+                                      linear_extrude(height=dist, scale=r2/r1,
+                                                     twist=-delta,
+                                                     slices=max(2,ceil(abs(delta)*sides/180)),
+                                                     $fn=sides,
+                                                     convexity=convexity)
+                                          circle(r=r1, $fn=sides);
+                                  } else {
+                                      cylinder(r1=r1, r2=r2, h=dist, $fn=sides);
+                                  }
                               }
-                          }
                       }
                   }
 
-                  // Joints
                   setcolor(joint_color) {
-                      for (i = [1:1:len(path2)-2]) {
-                          $fn = sides[i];
+                      for (i=[1:1:len(path2)-2]) {
+                          $fn = sides;
                           translate(path2[i]) {
-                              if (joints != undef && joints != "round") {
-                                  joint_shape = _shape_path(
-                                      joints, width[i],
-                                      joint_width,
-                                      joint_length,
-                                      joint_extent
-                                  );
-                                  multmatrix(rotmats[i] * xrot(180)) {
-                                      $fn = sides[i];
+                              if (!wedge_joints) {
+                                  joint_shape = _shape_path(joints, widths[i],
+                                      joint_width, joint_length, joint_extent);
+                                  // The final joint is at the first path vertex.
+                                  // Use the actual outgoing segment frame there,
+                                  // not its symmetry-equivalent transported copy:
+                                  // an asymmetric flat marker can distinguish them.
+                                  marker_index = closed && i==segcount ? 0 : i;
+                                  multmatrix(rotmats[marker_index]*zrot(twist_at[marker_index])*xrot(180)) {
                                       if (is_undef(joint_angle)) {
-                                          rotate_extrude(convexity=convexity) {
-                                              right_half(planar=true) {
-                                                  polygon(joint_shape);
-                                              }
-                                          }
+                                          if (joint_shape!=[])
+                                              rotate_extrude(convexity=convexity, $fn=sides)
+                                                  right_half(planar=true, s=2*max([1,for(p=joint_shape) norm(p)]))
+                                                      polygon(joint_shape);
                                       } else {
-                                          rotate([90,0,joint_angle]) {
-                                              linear_extrude(height=max(widths[i],0.001), center=true, convexity=convexity) {
+                                          rotate([90,0,joint_angle])
+                                              linear_extrude(height=max(widths[i],0.001), center=true, convexity=convexity)
                                                   polygon(joint_shape);
-                                              }
-                                          }
                                       }
                                   }
                               } else {
-                                  corner = select(path2,i-1,i+1);
-                                  axis = vector_axis(corner);
-                                  ang = vector_angle(corner);
-                                  if (!approx(ang,0)) {
-                                      frame_map(x=path2[i-1]-path2[i], z=-axis) {
-                                          zrot(90-0.5) {
-                                              rotate_extrude(angle=180-ang+1) {
-                                                  arc(d=widths[i], start=-90, angle=180);
-                                              }
-                                          }
-                                      }
+                                  v1 = path2[i]-path2[i-1];
+                                  v2 = path2[i+1]-path2[i];
+                                  d1 = unit(v1);
+                                  d2 = unit(v2);
+                                  axis = cross(d1,d2);
+                                  bend_sine = norm(axis);
+                                  // A straight joint or reversal has no bend axis.
+                                  // Use the same scale-independent test as the clips
+                                  // before normalizing the axis.  atan2 remains
+                                  // accurate for small but nonzero bends.
+                                  if (!approx(bend_sine,0)) {
+                                      ang = atan2(bend_sine,d1*d2);
+                                      joint_frame = frame_map(x=-v1, z=axis/bend_sine);
+                                      to_profile = zrot(-90)*transpose(joint_frame)*
+                                                   rotmats[i-1]*zrot(twist_at[i]);
+                                      ring = apply(to_profile, path3d(circle_path));
+                                      profile = _stroke_3d_half_profile([for(p=ring) [p.x,p.z]]);
+                                      overlap = [min(norm(v1),widths[i-1],widths[i])/8,
+                                                 min(norm(v2),widths[i+1],widths[i])/8];
+                                      // Keep the boundary sections at exactly 0 and
+                                      // ang.  Overlap pyramids connect them to points
+                                      // on the neighboring segment axes.
+                                      // Square joints span the bend in one step,
+                                      // retaining the full cross-sectional polygon.
+                                      steps = joints=="square" ? 1 : max(1,ceil(ang*sides/360));
+                                      multmatrix(joint_frame*zrot(90))
+                                          _stroke_3d_joint(profile*widths[i]/2,
+                                              ang, overlap, steps, convexity);
                                   }
                               }
                           }
                       }
                   }
-                  if (!closed){
-                    // Endcap1
-                    setcolor(endcap_color1) {
-                        translate(path[0]) {
-                            multmatrix(rotmats[0] * xrot(180)) {
-                                $fn = sides[0];
-                                if (is_undef(endcap_angle1)) {
-                                    rotate_extrude(convexity=convexity) {
-                                        right_half(planar=true) {
-                                            polygon(endcap_shape1);
-                                        }
-                                    }
-                                } else {
-                                    rotate([90,0,endcap_angle1]) {
-                                        linear_extrude(height=max(widths[0],0.001), center=true, convexity=convexity) {
-                                            polygon(endcap_shape1);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Endcap2
-                    setcolor(endcap_color2) {
-                        translate(last(path)) {
-                            multmatrix(last(rotmats)) {
-                                $fn = last(sides);
-                                if (is_undef(endcap_angle2)) {
-                                    rotate_extrude(convexity=convexity) {
-                                        right_half(planar=true) {
-                                            polygon(endcap_shape2);
-                                        }
-                                    }
-                                } else {
-                                    rotate([90,0,endcap_angle2]) {
-                                        linear_extrude(height=max(last(widths),0.001), center=true, convexity=convexity) {
-                                            polygon(endcap_shape2);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                  if (!closed) {
+                      // Rebuild spun cap profiles at the shared resolution.  In
+                      // particular, round profiles must include their equator.
+                      // Flat markers retain the original profile and angle rules.
+                      for (which=[0:1]) {
+                          cap = which==0 ? endcap1 : endcap2;
+                          cap_angle = which==0 ? endcap_angle1 : endcap_angle2;
+                          cap_width = which==0 ? endcap_width1 : endcap_width2;
+                          cap_length = which==0 ? endcap_length1 : endcap_length2;
+                          cap_extent = which==0 ? endcap_extent1 : endcap_extent2;
+                          linewidth = which==0 ? width[0] : last(width);
+                          cap_shape = is_undef(cap_angle)
+                              ? _shape_path(cap,linewidth,cap_width,cap_length,cap_extent,$fn=sides)
+                              : which==0 ? endcap_shape1 : endcap_shape2;
+                          cap_frame = which==0 ? path_rotmats[0]*xrot(180) : last(path_rotmats);
+                          setcolor(which==0 ? endcap_color1 : endcap_color2)
+                              translate(which==0 ? path[0] : last(path))
+                                  multmatrix(cap_frame) {
+                                      if (is_undef(cap_angle)) {
+                                          if (cap_shape!=[])
+                                              rotate_extrude(convexity=convexity, $fn=sides)
+                                                  right_half(planar=true, s=2*max([1,for(p=cap_shape) norm(p)]))
+                                                      polygon(cap_shape);
+                                      } else {
+                                          rotate([90,0,cap_angle])
+                                              linear_extrude(height=max(which==0?widths[0]:last(widths),0.001),
+                                                             center=true, convexity=convexity)
+                                                  polygon(cap_shape);
+                                      }
+                                  }
+                      }
                   }
               }
           }
       }
-      union();
     }
+}
+
+
+// Keep the side of a joint's bisector plane facing into this segment.
+// The tiny shared overlap avoids face-only CSG contact.  extent bounds the
+// whole segment about either endpoint, not an assumed fixed model scale.
+module _stroke_3d_miter_clip(cp, normal, extent, overlap) {
+    if (is_undef(normal)) {
+        children();
+    } else {
+        intersection() {
+            children();
+            translate(cp)
+                multmatrix(rot(from=UP,to=normal))
+                    translate([-extent,-extent,-overlap])
+                        cube([2*extent,2*extent,extent+overlap]);
+        }
+    }
+}
+
+
+// Clip a convex circular polygon to x>=0.  Sorting by polar angle gives
+// the outer chain from the lower axis point to the upper axis point,
+// independent of the incoming frame's handedness in the profile plane.
+function _stroke_3d_half_profile(profile) =
+    let(
+        pts = [for(p=profile) [abs(p.x)<1e-9 ? 0 : p.x, p.y]],
+        clipped = [for(i=idx(pts)) let(p=pts[i], q=select(pts,i+1))
+            each [
+                if (p.x>=0) p,
+                if ((p.x<0 && q.x>0) || (p.x>0 && q.x<0))
+                    [0, lerp(p.y,q.y,-p.x/(q.x-p.x))]
+            ]],
+        ordered = sort([for(p=clipped) [atan2(p.y,p.x),p.x,p.y]])
+    ) [for(p=ordered) [p[1],p[2]]];
+
+
+// A polygonal joint with exact boundary sections.  One angular step gives
+// a flat bevel across the bend; multiple steps approximate a round joint.
+// The profile retains the segment's full cross-sectional faceting.  The
+// end faces are pyramids that supply CSG overlap without extending the
+// sweep beyond either boundary section.
+module _stroke_3d_joint(profile, angle, overlap, steps, convexity) {
+    cols = len(profile)-2;
+    function pt(row,col) = 4+row*cols+col;
+    points = [
+        [0,0,profile[0].y], [0,0,last(profile).y],
+        [0,-overlap[0],0],
+        overlap[1]*[-sin(angle),cos(angle),0],
+        for (i=[0:1:steps], j=[1:1:len(profile)-2])
+            let(a=angle*i/steps, p=profile[j]) [p.x*cos(a),p.x*sin(a),p.y]
+    ];
+    start = [0, for(j=[0:1:cols-1]) pt(0,j), 1];
+    end = [0, for(j=[0:1:cols-1]) pt(steps,j), 1];
+    faces = [
+        for (i=[0:1:steps-1]) each [
+            [0,pt(i,0),pt(i+1,0)],
+            for (j=[0:1:cols-2]) each [
+                [pt(i,j+1),pt(i+1,j+1),pt(i+1,j)],
+                [pt(i,j+1),pt(i+1,j),pt(i,j)]
+            ],
+            [1,pt(i+1,cols-1),pt(i,cols-1)]
+        ],
+        for (j=idx(start)) [2,select(start,j+1),start[j]],
+        for (j=idx(end)) [3,end[j],select(end,j+1)]
+    ];
+    polyhedron(points=points, faces=faces, convexity=convexity);
 }
 
 
@@ -597,9 +777,9 @@ module stroke(
 // Topics: Paths, Drawing Tools
 // See Also: stroke(), path_cut()
 // Usage: As a Module
-//   dashed_stroke(path, dashpat, [width=], [closed=]);
+//   dashed_stroke(path, [dashpat], [width=], [closed=], [fit=], [roundcaps=]);
 // Usage: As a Function
-//   dashes = dashed_stroke(path, dashpat, [closed=]);
+//   dashes = dashed_stroke(path, [dashpat], [closed=], [fit=], [mindash=]);
 // Description:
 //   Given a path (or region) and a dash pattern, creates a dashed line that follows that
 //   path or region boundary with the given dash pattern.
@@ -610,11 +790,11 @@ module stroke(
 //   a function the dash pattern applies as you specify it.  
 // Arguments:
 //   path = The path or region to subdivide into dashes.
-//   dashpat = A list of alternating dash lengths and space lengths for the dash pattern.  This will be scaled by the width of the line.
+//   dashpat = Alternating dash and space lengths. The module scales these by width; the function uses them directly. Default: [3,3]
 //   ---
 //   width = The width of the dashed line to draw.  Module only.  Default: 1
 //   closed = If true, treat path as a closed polygon.  Default: false
-//   fit = If true, shrink or stretch the dash pattern so that the path ends ofter a logical dash.  Default: true
+//   fit = If true, shrink or stretch the dash pattern so that the path ends after a complete dash.  Default: true
 //   roundcaps = (Module only) If true, draws dashes with rounded caps.  This often looks better.  Default: true
 //   mindash = (Function only) Specifies the minimal dash length to return at the end of a path when fit is false.  Default: 0.5
 // Example(2D): Open Path
@@ -627,10 +807,11 @@ module stroke(
 // Example(FlatSpin,VPD=250): 3D Dashed Path
 //   path = [for (a=[-180:5:180]) [a/3, 20*cos(3*a), 20*sin(3*a)]];
 //   dashed_stroke(path, [3,2], width=1);
-function dashed_stroke(path, dashpat=[3,3], closed=false, fit=true, mindash=0.5) =
+function dashed_stroke(path, dashpat=[3,3], _named, closed=false, fit=true, mindash=0.5) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     is_region(path) ? [
         for (p = path)
-        each dashed_stroke(p, dashpat, closed=true, fit=fit)
+        each dashed_stroke(path=p, dashpat=dashpat, closed=true, fit=fit, mindash=mindash)
     ] : 
     let(
         path = closed? list_wrap(path) : path,
@@ -646,7 +827,7 @@ function dashed_stroke(path, dashpat=[3,3], closed=false, fit=true, mindash=0.5)
         cuts = [
             for (i = [0:1:reps], off = doff*sc)
               let (x = i*dlen*sc + off)
-              if (x > 0 && x < plen-EPSILON) x
+              if (x > 0 && x < plen-_EPSILON) x
         ],
         dashes = path_cut(path, cuts, closed=false),
         dcnt = len(dashes),
@@ -654,15 +835,16 @@ function dashed_stroke(path, dashpat=[3,3], closed=false, fit=true, mindash=0.5)
             for (i = idx(dashes))
             if (i % 2 == 0)
             let( dash = dashes[i] )
-            if (i < dcnt-1 || path_length(dash) > mindash)
+            if (fit || i < dcnt-1 || path_length(dash) > mindash)
             dashes[i]
         ]
     ) evens;
 
 
-module dashed_stroke(path, dashpat=[3,3], width=1, closed=false, fit=true, roundcaps=false) {
+module dashed_stroke(path, dashpat=[3,3], _named, width=1, closed=false, fit=true, roundcaps=true) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     no_children($children);
-    segs = dashed_stroke(path, dashpat=dashpat*width, closed=closed, fit=fit, mindash=0.5*width);
+    segs = dashed_stroke(path=path, dashpat=dashpat*width, closed=closed, fit=fit, mindash=0.5*width);
     for (seg = segs)
         stroke(seg, width=width, endcaps=roundcaps? "round" : false);
 }
@@ -678,31 +860,42 @@ module dashed_stroke(path, dashpat=[3,3], width=1, closed=false, fit=true, round
 // See Also: pie_slice(), stroke(), ring()
 //
 // Usage: 2D arc from 0º to `angle` degrees.
-//   path=arc(n, r|d=, angle);
+//   path=arc(n, r|d=, angle, [endpoint=]);
 // Usage: 2D arc from START to END degrees.
-//   path=arc(n, r|d=, angle=[START,END]);
+//   path=arc(n, r|d=, angle=[START,END], [endpoint=]);
 // Usage: 2D arc from `start` to `start+angle` degrees.
-//   path=arc(n, r|d=, start=, angle=);
+//   path=arc(n, r|d=, start=, angle=, [endpoint=]);
 // Usage: 2D circle segment by `width` and `thickness`, starting and ending on the X axis.
-//   path=arc(n, width=, thickness=);
+//   path=arc(n, width=, thickness=, [endpoint=]);
 // Usage: Shortest 2D or 3D arc around centerpoint `cp`, starting at P0 and ending on the vector pointing from `cp` to `P1`.
-//   path=arc(n, cp=, points=[P0,P1], [long=], [cw=], [ccw=]);
+//   path=arc(n, cp=, points=[P0,P1], [long=], [cw=], [ccw=], [endpoint=]);
 // Usage: 2D or 3D arc, starting at `P0`, passing through `P1` and ending at `P2`.
-//   path=arc(n, points=[P0,P1,P2]);
+//   path=arc(n, points=[P0,P1,P2], [endpoint=]);
 // Usage: 2D or 3D arc, fron tangent point on segment `[P0,P1]` to the tangent point on segment `[P1,P2]`.
-//   path=arc(n, corner=[P0,P1,P2], r=);
+//   path=arc(n, corner=[P0,P1,P2], r=, [endpoint=]);
 // Usage: Create a wedge using any other arc parameters
 //   path=arc(wedge=true,[rounding=],...)
 // Usage: as module
 //   arc(...) [ATTACHMENTS];
 // Description:
-//   If called as a function, returns a 2D or 3D path forming an arc.  If `wedge` is true, the centerpoint of the arc appears as the first point in the result.
-//   If called as a module, creates a 2D arc polygon or pie slice shape.  Numerous methods are available to specify the arc.
+//   If called as a function, returns a 2D or 3D path forming an arc.  Numerous methods are available to specify the arc as listed in the Arguments section.
+//   If called as a module, the arc must be 2D and the module creates the segment of the circle obtained by adding
+//   the closing segment to the arc.  
+//   If `wedge` is true, the centerpoint of the arc appears as the first point in the result, which is now a sector of a circle.
+//   The module produces the sector of the circle, or pie shape, bounded by the arc.  
 //   .
-//   The `rounding` parameter is permitted only when `wedge=true` and applies specified radius roundings at each of the corners, with `rounding[0]` giving
-//   the rounding at the center point, and then the other two the two outer corners in the direction that the arc travels.  If you don't need to control
-//   the exact point count, you should use `$fs` and `$fa` to control the number of points on the roundings and arc.  If you give `n` then each arc
-//   section in your curve uses `n` points, so the total number of points is `n` times one plus the number of non-zero roundings you specified.
+//   If `endpoint=false`, which is only accepted by the functional form, then the arc stops one step before the final point.  
+//   The `rounding` parameter, which is permitted only when `wedge=true`, applies specified radius roundings at each of the corners, with `rounding[0]` giving
+//   the rounding at the center point, and then the other two the two outer corners in the direction that the arc travels.  
+//   .
+//   If you give `n` for an arc without roundings then the curve of the arc will use `n` points.  If `endpoint=false` the arc still has `n` points, but
+//   they are closer together.  When wedge is true the output has an extra point.  If you use rounding on a wedge then each rounding will have the specified
+//   number of points, but note that the points of adjacent rounded areas overlap.  It may be easier to think that each curve in the output has n-1 facets.  With rounding,
+//   the total number of points on a wedge will be $n + 1 + (n-1) k$ where $k$ is the number of roundings that are nonzero.  
+//   To get enough points on corner roundings you may need an `n` that is very large and produces more points than needed on the main curved portion of the arc.
+//   Using `$fs` and `$fa` makes it possible to have differing numbers of points on the various roundings in your arc based on their radius and angle.
+//   .
+//   The module form with `wedge=false` must have 3 points on the arc to produce non-empty geometry.  If you specify `n=2` in this case it is an error.  If you use `$fn`, `$fa` and/or `$fs` to control the faceting the point count will be rounded up so that the output always has at least 3 points (2 facets).  The functional form does **not** round the point count up to 3, so this means that for small point counts, the module and function will produce different results.  
 // Arguments:
 //   n = Number of vertices to use in the arc.  If `wedge=true` you will get `n+1` points.  
 //   r = Radius of the arc.
@@ -756,11 +949,12 @@ module dashed_stroke(path, dashpat=[3,3], width=1, closed=false, fit=true, round
 //   arc(r=25, angle=[-30,45], rounding=[0,-12, -27], wedge=true);
 //   stroke(arc(r=25, angle=[-30,45], wedge=true), color="red",closed=true, width=.5);
 
-function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=false, long=false, cw=false, ccw=false, endpoint=true, rounding) =
+function arc(n, r, angle, _named, d, cp, points, corner, width, thickness, start, wedge=false, long=false, cw=false, ccw=false, endpoint=true, rounding, _minpts=2) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(is_bool(endpoint))
     !endpoint ?
         assert(!wedge, "endpoint cannot be false if wedge is true")
-        list_head(arc(u_add(n,1),r,angle,d,cp,points,corner,width,thickness,start,wedge,long,cw,ccw,true,rounding))
+        list_head(arc(n=u_add(n,1),r=r,angle=angle,d=d,cp=cp,points=points,corner=corner,width=width,thickness=thickness,start=start,wedge=wedge,long=long,cw=cw,ccw=ccw,endpoint=true,rounding=rounding,_minpts=_minpts))
   :
     assert(is_undef(start) || is_def(angle), "start requires angle")
     assert(is_undef(angle) || !any_defined([thickness,width,points,corner]), "Cannot give angle with points, corner, width or thickness")
@@ -772,7 +966,7 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
         assert(!any_defined([r,cp,points,angle,start]),"Conflicting or invalid parameters to arc")
         assert(width>0, "Width must be postive")
         assert(thickness>0, "Thickness must be positive")
-        arc(n,points=[[width/2,0], [0,thickness], [-width/2,0]],wedge=wedge,rounding=rounding)
+        arc(n=n,points=[[width/2,0], [0,thickness], [-width/2,0]],wedge=wedge,rounding=rounding,_minpts=_minpts)
   : is_def(angle)? 
         let(
             parmok = !any_defined([points,width,thickness]) &&
@@ -791,7 +985,8 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
         is_def(rounding) ? assert(wedge,"rounding is only supportd with wedge=true") move(cp,zrot(start,_rounded_arc(r, rounding, angle, n)))
      :
         let(
-            n = is_def(n) ? n : max(3, ceil(segs(r)*abs(angle)/360)),
+            n = is_def(n) ? assert(n>=_minpts,str("\nThe n parameter must be at least ",_minpts)) n
+                          : max(wedge?2:_minpts,1+segs(r,angle)), 
             arcpoints = [for(i=[0:n-1]) let(theta = start + i*angle/(n-1)) r*[cos(theta),sin(theta)]+cp]
         )
         [
@@ -807,7 +1002,7 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
                 plane = [corner[2], corner[0], corner[1]],
                 points2d = project_plane(plane, corner)
             )
-            lift_plane(plane,arc(n,corner=points2d,wedge=wedge,r=r, d=d,rounding=rounding))
+            lift_plane(plane,arc(n=n,corner=points2d,wedge=wedge,r=r, d=d,rounding=rounding,_minpts=_minpts))
         ) :
         assert(is_path(corner) && len(corner) == 3)
         let(col = is_collinear(corner[0],corner[1],corner[2]))
@@ -825,7 +1020,7 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
             ang_range = dir ? [theta_start, theta_start+angle]
                             : [theta_start+angle, theta_start]
         )
-        arc(n,cp=cp,r=r,angle=ang_range,wedge=wedge,rounding=rounding)
+        arc(n=n,cp=cp,r=r,angle=ang_range,wedge=wedge,rounding=rounding,_minpts=_minpts)
   : assert(is_def(points), "Arc not specified: must give points, angle, or width and thickness")
     assert(is_path(points,[2,3]),"Point list is invalid")
          // If arc is 3D, transform points to 2D and make a recursive call, then remap back to 3D
@@ -837,7 +1032,7 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
             center2d = is_def(cp) ? project_plane(plane,cp) : undef,
             points2d = project_plane(plane, points)
         )
-        lift_plane(plane,arc(n,cp=center2d,points=points2d,wedge=wedge,long=long,rounding=rounding))
+        lift_plane(plane,arc(n=n,cp=center2d,points=points2d,wedge=wedge,long=long,rounding=rounding,_minpts=_minpts))
   : len(points)==2?  
         // Arc defined by center plus two points, will have radius defined by center and points[0]
         // and extent defined by direction of point[1] from the center
@@ -860,7 +1055,7 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
                 dir*angle,
             sa = atan2(v1.y,v1.x)
         )
-        arc(n,cp=cp,r=r,start=sa,angle=final_angle,wedge=wedge,rounding=rounding)
+        arc(n=n,cp=cp,r=r,start=sa,angle=final_angle,wedge=wedge,rounding=rounding,_minpts=_minpts)
   : // Final case is arc passing through three points, starting at point[0] and ending at point[3]
         let(col = is_collinear(points[0],points[1],points[2]))
         assert(!col, "Collinear inputs do not define an arc")
@@ -878,28 +1073,30 @@ function arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=
             // generate the proper number of points.
             ang_range = dir ? [theta_start, theta_start+angle]
                             : [theta_start+angle, theta_start],
-            arcpts = is_def(rounding)? arc(n,cp=cp,r=r,angle=ang_range,wedge=wedge,rounding=rounding)
+            arcpts = is_def(rounding)? arc(n=n,cp=cp,r=r,angle=ang_range,wedge=wedge,rounding=rounding,_minpts=_minpts)
                    : [
                        if (wedge) cp, 
                        points[dir ? 0 : 1],
-                       each select(arc(n,cp=cp,r=r,angle=ang_range),1,-2),
+                       each slice(arc(n=n,cp=cp,r=r,angle=ang_range,_minpts=_minpts),1,-2),
                        points[dir ? 1 : 0]
                      ]
         )
         arcpts;
 
 
-module arc(n, r, angle, d, cp, points, corner, width, thickness, start, wedge=false, rounding, anchor=CENTER, spin=0)
+module arc(n, r, angle, _named, d, cp, points, corner, width, thickness, start, wedge=false, rounding, anchor=CENTER, spin=0, long=false, cw=false, ccw=false)
 {
-    path = arc(n=n, r=r, angle=angle, d=d, cp=cp, points=points, corner=corner, width=width, thickness=thickness, start=start, wedge=wedge, rounding=rounding);
-    attachable(anchor,spin, two_d=true, path=path, extent=false) {
-        polygon(path);
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    path = arc(n=n, r=r, angle=angle, d=d, cp=cp, points=points, corner=corner, width=width, thickness=thickness, start=start, wedge=wedge, long=long, cw=cw, ccw=ccw, rounding=rounding, _minpts=3);
+    assert(len(path[0])==2 || sum(v_abs(column(path,2)))==0, "Module form of arc() only works with 2D inputs.");
+    path2d = path2d(path);
+    attachable(anchor,spin, two_d=true, path=path2d, extent=false) {
+        polygon(path2d);
         children();
     }
 }
 
 
-                        
 
 function _rounded_arc(radius, rounding=0, angle, n) =
     assert(is_finite(angle) && abs(angle)<360, "angle must be strictly between -360 and 360")
@@ -928,8 +1125,7 @@ function _rounded_arc(radius, rounding=0, angle, n) =
         
         edge_gap1=radius-arc1_cut-radius_of_ctrpt_edge,
         edge_gap2=radius-arc2_cut-radius_of_ctrpt_edge,
-
-        angle_span1 = rounding[1]>0 ? [-dir*90, dir*arc1_angle] : -[dir*90, dir*180 - arc1_angle],
+        angle_span1 = rounding[1]>0 ? [-dir*90, dir*arc1_angle] : -dir*[90, 180 - arc1_angle],
         angle_span2 = [angle-dir*arc2_angle + (rounding[2]<0 ? dir*180 : 0), angle+dir*90]
     )
     assert(arc1_angle + arc2_angle<=abs(angle), "Roundings are too large: they interfere with each other on the arc")   
@@ -942,26 +1138,31 @@ function _rounded_arc(radius, rounding=0, angle, n) =
                                    polar_to_xy(r=radius_of_ctrpt_edge, theta=0)],
                                    endpoint=edge_gap1!=0,n=n)
            else repeat([0,0],rounding[0]>0 && abs(angle)==180 && is_def(n) ? n : 1),                        
-      each if (rounding[1]!=0) arc(r=abs(rounding[1]),cp=pt1,angle=angle_span1,endpoint=dir*arc1_angle==angle,n=n), // first corner
+      each if (rounding[1]!=0) arc(r=abs(rounding[1]),cp=pt1,angle=angle_span1,
+                                   endpoint=dir*arc1_angle==angle,n=u_add(n,dir*arc1_angle==angle?0:-1)),            // first corner
       each if (arc1_angle+arc2_angle<abs(angle))
-                      arc(r=radius, angle=[dir*arc1_angle,angle - dir*arc2_angle], endpoint=rounding[2]==0, n=n),   // main arc section
-      each if (rounding[2]!=0) arc(r=abs(rounding[2]),cp=pt3,  angle=angle_span2, endpoint=edge_gap2!=0, n=n)       // second corner
+                      arc(r=radius, angle=[dir*arc1_angle,angle - dir*arc2_angle], endpoint=rounding[2]==0,    // main arc section
+                          n=u_add(n,rounding[2]==0?0:-1)),   
+      each if (rounding[2]!=0) arc(r=abs(rounding[2]),cp=pt3,  angle=angle_span2, endpoint=edge_gap2!=0, n=n)  // second corner
     ];
 
 
 
-// Function: catenary()
+// Function&Module: catenary()
 // Synopsis: Returns a 2D Catenary chain or arch path.
 // SynTags: Path
 // Topics: Paths
 // See Also: circle(), stroke()
 // Usage:
-//   path = catenary(width, droop=|angle=, n=);
+//   path = catenary(width, droop=|angle=, [n=]);
+// Usage: As a module
+//   catenary(width, droop=|angle=, [n=], [anchor=], [spin=]) [ATTACHMENTS];
 // Description:
-//   Returns a 2D Catenary path, which is the path a chain held at both ends will take.
+//   Returns a 2D catenary path, which is the path a chain held at both ends will take.
+//   The module draws the filled region bounded by this path and its closing segment.
 //   The path will have the endpoints at `[±width/2, 0]`, and the middle of the path will droop
-//   towards Y- if the given droop= or angle= is positive.  It will droop towards Y+ if the
-//   droop= or angle= is negative.  You *must* specify one of droop= or angle=.
+//   towards Y- if the given `droop=` or `angle=` is positive.  It will arch up towards Y+ if 
+//   `droop=` or `angle=` is negative.  You *must* specify one of `droop=` or `angle=`.
 // Arguments:
 //   width = The straight-line distance between the endpoints of the path.
 //   droop = If given, specifies the height difference between the endpoints and the hanging middle of the path.  If given a negative value, returns an arch *above* the Y axis.
@@ -975,7 +1176,7 @@ function _rounded_arc(radius, rounding=0, angle, n) =
 // Example(2D): By Angle
 //   stroke(catenary(100, angle=30));
 // Example(2D): Upwards Arch by Angle
-//   stroke(catenary(100, angle=30));
+//   stroke(catenary(100, angle=-30));
 // Example(2D): Upwards Arch by Height Delta
 //   stroke(catenary(100, droop=-30));
 // Example(2D): Specifying Vertex Count
@@ -983,7 +1184,8 @@ function _rounded_arc(radius, rounding=0, angle, n) =
 // Example(3D): Sweeping a Catenary Path
 //   path = xrot(90, p=path3d(catenary(100, droop=20, n=41)));
 //   path_sweep(circle(r=1.5, $fn=24), path);
-function catenary(width, droop, n=100, angle) =
+function catenary(width, droop, n=100, _named, angle) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(one_defined([droop, angle],"droop,angle"))
     let(
         sgn = is_undef(droop)? sign(angle) : sign(droop),
@@ -1024,7 +1226,8 @@ function catenary(width, droop, n=100, angle) =
     ) out;
 
 
-module catenary(width, droop, n=100, angle, anchor=CTR, spin=0) {
+module catenary(width, droop, n=100, _named, angle, anchor=CTR, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     path = catenary(width=width, droop=droop, n=n, angle=angle);
     attachable(anchor,spin, two_d=true, path=path, extent=true) {
         polygon(path);
@@ -1034,55 +1237,206 @@ module catenary(width, droop, n=100, angle, anchor=CTR, spin=0) {
 
 
 // Function: helix()
-// Synopsis: Creates a 2d spiral or 3d helical path.
+// Synopsis: Creates a 3D helical path or flat spiral.
 // SynTags: Path
 // Topics: Path Generators, Paths, Drawing Tools
 // See Also: pie_slice(), stroke(), thread_helix(), path_sweep()
-//
 // Usage:
-//   path = helix(l|h, [turns=], [angle=], r=|r1=|r2=, d=|d1=|d2=);
+//   path = helix(l|h, [turns=], [angle=], r=|r1=|r2=, d=|d1=|d2=, [cw=|ccw=]);
+//   path = helix(arclength=, turns=|angle=|l=|h=, r=|r1=|r2=, d=|d1=|d2=, [cw=|ccw=]);
 // Description:
-//   Returns a 3D helical path on a cone, including the degerate case of flat spirals.
-//   You can specify start and end radii.  You can give the length, the helix angle, or the number of turns: two
-//   of these three parameters define the helix.  For a flat helix you must give length 0 and a turn count.
-//   Helix will be right handed if turns is positive and left handed if it is negative.
-//   The angle is calculateld based on the radius at the base of the helix.
+//   Returns a 3D helical path on a cone, including the degenerate case of flat spirals.
+//   You can specify start and end radii.  You can give the length, the helix angle, the number of turns,
+//   or the arclength: two of these four parameters define the helix.  Specify a flat helix with either
+//   `length=0` or `angle=0` and provide a turn count or arclength.  
+//   .
+//   The `turns` parameter specifies the number of turns to rotate in the counterclockwise (positive) direction as
+//   seen from above.  If `turns<0` then the curve spirals clockwise. 
+//   .
+//   The `length` parameter specifies the most extreme Z coordinate of the curve, so a positive value
+//   produces a curve that spirals up, above the XY plane, a negative value produces a curve below the XY plane and
+//   zero gives a planar curve.  
+//   .
+//   The `arclength` parameter specifies the length of the ideal helical curve.  When you give `turns`
+//   the `arclength` value can be negative to specify a helix that goes down below the XY plane.
+//   When you give `angle` or `length` the sign of those parameters indicates whether the curves
+//   is ascending or descending, and `arclength` must be positive.  
+//   .
+//   The angle is calculated at the starting radius (`r1`) in the vertical direction.  It does not follow the
+//   slope of the cone.  It must be between -90 and 90.  The degenerate helix at angle ±90 is a straight line.
+//   When `angle<0` this specifies a downward angle, so the helix spirals down.  If you give `length` then
+//   the sign of `length` must match the sign of `angle`: you cannot request a downward traveling curve
+//   that terminates at a positive Z value.  
+//   .
+//   If you give `turns` then its sign controls the direction of rotation.  When you
+//   do not give `turns` the helix rotates counter-clockwise by default.  Change 
+//   its direction of rotation by giving setting `cw=` or `ccw=` to true or false.  
+// Example(3D):
+//   stroke(helix(turns=2.5, h=100, r=50), dots=true, dots_color="blue");
+// Example(3D):  Helix that turns the other way
+//   stroke(helix(turns=-2.5, h=100, r=50), dots=true, dots_color="blue");
+// Example(3D): Flat helix (note points are still 3d)
+//   stroke(helix(h=0,r1=50,r2=25, turns=4));
+// Example(3D): Specified arclength and turns, which determines the height
+//   stroke(helix(arclength=350, turns=2, r=20), dots=true, dots_color="blue");
+// Example(3D): Specified arclength and angle, which determines the number of turns
+//   stroke(helix(arclength=200, angle=20, r=10), dots=true, dots_color="blue");
+// Example(3D): Tapered helix with specified arclength and height
+//   stroke(helix(arclength=300, h=60, r1=20, r2=10));
+// Example(3D): Descending helix, using a negative arclength with turns
+//   stroke(helix(arclength=-250, turns=3, r=10), dots=true, dots_color="blue");
+// Example(3D): Clockwise rotation with arclength and height
+//   stroke(helix(arclength=250, h=40, r=10,cw=true), dots=true, dots_color="blue",width=0.5);
 // Arguments:
-//   h/l = Height/length of helix, zero for a flat spiral
+//   l / h / length / height = Length of helix measured parallel to the Z axis.  Zero for a flat spiral. 
 //   ---
-//   turns = Number of turns in helix, positive for right handed
-//   angle = helix angle
+//   turns = Number of turns in helix in the counterclockwise direction.
+//   angle = Helix angle at the startinfg radius, measured from the horizontal.  Negative angles descend.  (Must match the sign of `length` if they are combined.)
+//   arclength = Length of the helical curve.  Must be positive unless you give `turns`, where a negative value makes the helix descend.
 //   r = Radius of helix
 //   r1 = Radius of bottom of helix
 //   r2 = Radius of top of helix
 //   d = Diameter of helix
 //   d1 = Diameter of bottom of helix
 //   d2 = Diameter of top of helix
-// Example(3D):
-//   stroke(helix(turns=2.5, h=100, r=50), dots=true, dots_color="blue");
-// Example(3D):  Helix that turns the other way
-//   stroke(helix(turns=-2.5, h=100, r=50), dots=true, dots_color="blue");
-// Example(3D): Flat helix (note points are still 3d)
-//   stroke(helix(h=0,r1=50,r2=25,l=0, turns=4));
-module helix(l,h,turns,angle, r, r1, r2, d, d1, d2) {no_module();}
-function helix(l,h,turns,angle, r, r1, r2, d, d1, d2)=
+//   cw = If true, rotate clockwise.  If false, rotate counterclockwise.  Not allowed with `turns`.  Default: counterclockwise rotation
+//   ccw = If true, rotate counterclockwise.  If false, rotate clockwise.  Not allowed with `turns`.  Default: counterclockwise rotation
+
+
+// Exact arclength of the helix with radii r1,r2 that rotates through T radians and rises H.
+// With s in [0,1], R=r1+dr*s, speed = norm([dr, H, T*R]), which integrates in closed form.
+function _helix_arclength(r1, r2, T, H) =
+    let(
+        dr = r2-r1,
+        b = abs(T),
+        a2 = dr*dr + H*H
+    )
+    b==0 ? sqrt(a2)
+  : dr==0 ? sqrt(a2 + b*b*r1*r1)
+  : let(
+        u1 = b*r1,
+        u2 = b*r2,
+        s1 = sqrt(a2+u1*u1),
+        s2 = sqrt(a2+u2*u2)
+    )
+    (u2*s2 - u1*s1 + a2*ln((u2+s2)/(u1+s1))) / (2*b*dr);
+
+
+// Solve for the unknown helix parameters given arclength.  All inputs are unsigned:
+// turns, angle, length are passed as absolute values (or undef) and A is abs(arclength).
+// Returns [length, turns], both unsigned.
+function _helix_solve_arclength(r1, r2, turns, angle, length, A) =
+    let(
+        dr = r2-r1,
+        ravg = (r1+r2)/2,
+        eps = 1e-9*A
+    )
+    is_def(turns) ?
+        // turns given: solve for length
+        let(
+            T = 2*PI*turns,
+            f = function(H) _helix_arclength(r1,r2,T,H) - A,
+            f0 = f(0)
+        )
+        assert(f0<=eps,
+               str("abs(arclength) is too short: a flat spiral with ",turns," turns already has length ",A+f0))
+        [f0>=-eps ? 0 : root_find(f, 0, A), turns]
+  : is_def(length) ?
+        // length given: solve for turns
+        let(amin = norm([dr,length]))
+        assert(A>amin,
+               str("arclength must exceed ",amin," for this length and radii"))
+        let(
+            Tmax = A/ravg*(1+1e-6),    // A >= T*ravg
+            f = function(T) _helix_arclength(r1,r2,T,length) - A,
+            T = root_find(f, 0, Tmax)
+        )
+        [length, T/(2*PI)]
+  :
+        // angle given: solve for turns and length
+        assert(A>abs(dr),
+               str("arclength must exceed ",abs(dr)," for this change in radius"))
+        angle==90 ?
+            // straight line, no turns
+            [sqrt(A*A-dr*dr), 0]
+      : let(
+            dz = 2*PI*r1*tan(angle),
+            Nmax = A/(2*PI*ravg)*(1+1e-6),    // A >= 2*PI*N*ravg
+            f = function(N) _helix_arclength(r1,r2,2*PI*N,N*dz) - A,
+            N = root_find(f, 0, Nmax)
+        )
+        [N*dz, N];
+
+
+module helix(l,h,turns,angle, r, r1, r2, d, d1, d2, length, height, arclength, cw, ccw) {no_module();}
+function helix(l,_named, h,turns,angle, r, r1, r2, d, d1, d2, length, height, arclength, cw, ccw)=
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
+    assert(num_defined([l,h,length,height])<=1, "Specify at most one of l, h, length, and height")
     let(
         r1=get_radius(r=r,r1=r1,d=d,d1=d1,dflt=1),
         r2=get_radius(r=r,r1=r2,d=d,d1=d2,dflt=1),
-        length = first_defined([l,h])
+        length = first_defined([l,h,length,height])
     )
-    assert(num_defined([length,turns,angle])==2,"Must define exactly two of l/h, turns, and angle")
+    assert(num_defined([length,turns,angle,arclength])==2,
+           "Must define exactly two of l/h/length/height, turns, angle, and arclength")
+    assert(is_undef(cw) || is_bool(cw), "cw must be true or false")
+    assert(is_undef(ccw) || is_bool(ccw), "ccw must be true or false")
+    assert(is_undef(cw) || is_undef(ccw) || cw!=ccw, "cw and ccw contradict each other")
+    assert(is_undef(turns) || (is_undef(cw) && is_undef(ccw)),
+           "Cannot give cw or ccw with turns; the sign of turns sets the rotation direction")
+    assert(is_undef(arclength) || (is_finite(arclength) && arclength!=0),
+           "arclength must be a nonzero finite number")
+    assert(is_undef(turns) || (is_finite(turns) && turns!=0), "turns must be finite and nonzero")
+    assert(is_undef(length) || is_finite(length), "Helix length must be finite")
     assert(is_undef(angle) || length!=0, "Cannot give length 0 with an angle")
+    assert(is_undef(angle) || (is_finite(angle) && abs(angle)<=90 && r1>0),
+           "angle must be between -90 and 90, with a positive starting radius")
+    assert(angle!=0 || is_undef(length), "Cannot give length with angle=0")
+    assert(is_undef(angle) || abs(angle)<90 || is_undef(turns), "Cannot give turns with angle=±90")
+    assert(is_undef(angle) || is_undef(length) || sign(angle)==sign(length),
+           "angle and length must have the same sign")
+    assert(is_undef(arclength) || arclength>0 || is_def(turns),
+           "arclength can be negative only when turns is given; with length or angle they set the direction")
+    assert(is_undef(arclength) || (r1>0 && r2>=0), "With arclength, r1 must be positive and r2 nonnegative")
     let(
-        // length advances dz for each turn
-        dz = is_def(angle) && length!=0 ? 2*PI*r1*tan(angle) : length/abs(turns),
+        // direction of travel along z
+        up0 = is_def(angle) ? sign(angle)
+            : is_def(length) ? sign(length)
+            : sign(arclength),
+        up = up0==0 ? 1 : up0,
 
-        maxtheta = is_def(turns) ? 360*turns : 360*length/dz,
+        // rotation direction: sign of turns, else cw/ccw, else counterclockwise
+        rot = is_def(turns) ? sign(turns)
+            : is_def(cw) ? (cw ? -1 : 1)
+            : is_def(ccw) ? (ccw ? 1 : -1)
+            : 1,
+
+        // unsigned length and turns (either may be undef when not needed)
+        sol = is_undef(arclength)
+            ? [is_def(length) ? abs(length) : undef,
+               is_def(turns) ? abs(turns) : undef]
+            : _helix_solve_arclength(r1, r2,
+                                     is_def(turns) ? abs(turns) : undef,
+                                     is_def(angle) ? abs(angle) : undef,
+                                     is_def(length) ? abs(length) : undef,
+                                     abs(arclength)),
+        H = sol[0],
+        Nt = sol[1],
+
+        // unsigned rise per turn, and unsigned number of turns
+        dz = is_def(angle) ? 2*PI*r1*tan(abs(angle)) : H/Nt,
+        nturns = is_def(Nt) ? Nt : H/dz,
+
+        endheight = up*(is_def(H) ? H : Nt*dz),
+        maxtheta = 360*rot*nturns,
         N = segs(max(r1,r2))
     )
-    [for(theta=lerpn(0,maxtheta, max(3,ceil(abs(maxtheta)*N/360))))
+    maxtheta==0 ? [[r1,0,0],[r2,0,endheight]]
+  : [for(theta=lerpn(0,maxtheta, max(3,ceil(abs(maxtheta)*N/360))))
        let(R=lerp(r1,r2,theta/maxtheta))
-       [R*cos(theta), R*sin(theta), abs(theta)/360 * dz]];
+       [R*cos(theta), R*sin(theta), theta/maxtheta * endheight]];
+
+
 
 
 function _normal_segment(p1,p2) =
@@ -1105,7 +1459,7 @@ function _normal_segment(p1,p2) =
 //   the computed turtle path.  If you set `full_state` to true then it instead returns the full turtle state.
 //   You can invoke `turtle` again with this full state to continue the turtle path where you left off.
 //   .
-//   The turtle state is a list with three entries: the path constructed so far, the current step as a 2-vector, the current default angle,
+//   The turtle state is a list with four entries: the path constructed so far, the current step as a 2-vector, the current default angle,
 //   and the current arcsteps setting.  
 //   .
 //   Commands     | Arguments          | What it does
@@ -1118,7 +1472,7 @@ function _normal_segment(p1,p2) =
 //   "untily"     | ytarget            | Move turtle in turtle direction until y==ytarget.  Produces an error if ytarget is not reachable.
 //   "jump"       | point              | Move the turtle to the specified point
 //   "xjump"      | x                  | Move the turtle's x position to the specified value
-//   "yjump       | y                  | Move the turtle's y position to the specified value
+//   "yjump"      | y                  | Move the turtle's y position to the specified value
 //   "turn"       | [angle]            | Turn turtle direction by specified angle, or the turtle's default turn angle.  The default angle starts at 90.
 //   "left"       | [angle]            | Same as "turn"
 //   "right"      | [angle]            | Same as "turn", -angle
@@ -1209,17 +1563,24 @@ function _normal_segment(p1,p2) =
 //       );
 //   koch=concat(["angle",60,"repeat",3],[concat(koch_unit(3),["left","left"])]);
 //   polygon(turtle(koch));
+// Example(2D,NoScales): Here we use `full_state=true` to create the turtle path using two calls to `turtle()`.  We extract the partial path from the state data to display that partial path with a dashed line.
+//   state = turtle(["move", 10, "arcright", 40], full_state=true);
+//   final = turtle(["move", 13, "arcleft", 33], state=state);
+//   stroke(final,width=2);
+//   color("black")dashed_stroke(state[0],width=2);
+
 module turtle(commands, state=[[[0,0]],[1,0],90,0], full_state=false, repeat=1) {no_module();}
-function turtle(commands, state=[[[0,0]],[1,0],90,0], full_state=false, repeat=1) =
+function turtle(commands, state=[[[0,0]],[1,0],90,0], _named, full_state=false, repeat=1) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    assert(is_int(repeat) && repeat>=0, "turtle repeat argument must be a nonnegative integer")
     let( state = is_vector(state) ? [[state],[1,0],90,0] : state )
         repeat == 1?
             _turtle(commands,state,full_state) :
             _turtle_repeat(commands, state, full_state, repeat);
 
 function _turtle_repeat(commands, state, full_state, repeat) =
-    repeat==1?
-        _turtle(commands,state,full_state) :
-        _turtle_repeat(commands, _turtle(commands, state, true), full_state, repeat-1);
+    repeat==0 ? (full_state ? state : state[0]) :
+    _turtle_repeat(commands, _turtle(commands, state, true), full_state, repeat-1);
 
 function _turtle_command_len(commands, index) =
     let( one_or_two_arg = ["arcleft","arcright", "arcleftto", "arcrightto"] )
@@ -1242,7 +1603,7 @@ function _turtle(commands, state, full_state, index=0) =
 
 function _turtle_command(command, parm, parm2, state, index) =
     command == "repeat"?
-        assert(is_num(parm),str("\"repeat\" command requires a numeric repeat count at index ",index))
+        assert(is_int(parm) && parm>=0,str("\"repeat\" command requires a nonnegative integer repeat count at index ",index))
         assert(is_list(parm2),str("\"repeat\" command requires a command list parameter at index ",index))
         _turtle_repeat(parm2, state, true, parm) :
     let(
@@ -1298,7 +1659,8 @@ function _turtle_command(command, parm, parm2, state, index) =
     command=="length" ? list_set(state, step, parm*unit(state[step])) :
     command=="scale" ?  list_set(state, step, parm*state[step]) :
     command=="addlength" ?  list_set(state, step, state[step]+unit(state[step])*parm) :
-    command=="arcsteps" ? list_set(state, arcsteps, parm) :
+    command=="arcsteps" ? assert(is_int(parm) && parm>=0, "arcsteps must be a nonnegative integer")
+                          list_set(state, arcsteps, parm) :
     command=="arcleft" || command=="arcright" ?
         assert(is_num(parm),str("\"",command,"\" command requires a numeric radius value at index ",index))  
         let(
@@ -1309,7 +1671,7 @@ function _turtle_command(command, parm, parm2, state, index) =
             steps = state[arcsteps]==0 ? segs(abs(radius)) : state[arcsteps],
             arcpath = myangle == 0 || radius == 0 ? []
                     : arc(
-                           steps,
+                           steps+1,
                            points = [
                                lastpt,
                                rot(cp=center, p=lastpt, a=sign(parm)*lrsign*myangle/2),
@@ -1335,7 +1697,7 @@ function _turtle_command(command, parm, parm2, state, index) =
             end_angle = posmod(parm2,360),
             delta_angle =  -start_angle + (lrsign * end_angle < lrsign*start_angle ? end_angle+lrsign*360 : end_angle),
             arcpath = delta_angle == 0 || radius==0 ? [] : arc(
-                steps,
+                steps+1,
                 points = [
                     lastpt,
                     rot(cp=center, p=lastpt, a=sign(radius)*delta_angle/2),
@@ -1358,11 +1720,11 @@ function _turtle_command(command, parm, parm2, state, index) =
 // Module: debug_polygon()
 // Synopsis: Draws an annotated polygon.
 // SynTags: Geom
-// Topics: Shapes (2D)
+// Topics: Shapes (2D), Debugging
 // See Also: debug_region(), debug_vnf(), debug_bezier()
 //
 // Usage:
-//   debug_polygon(points, paths, [vertices=], [edges=], [convexity=], [size=]);
+//   debug_polygon(points, [paths], [vertices=], [edges=], [convexity=], [size=]);
 // Description:
 //   A drop-in replacement for `polygon()` that renders and labels the path points and
 //   edges.  The start of each path is marked with a blue circle and the end with a pink diamond.
@@ -1373,8 +1735,8 @@ function _turtle_command(command, parm, parm2, state, index) =
 //   ---
 //   vertices = if true display vertex labels and start/end markers.  Default: true
 //   edges = if true display edge labels.  Default: true
-//   convexity = The max number of walls a ray can pass through the given polygon paths.
-//   size = The base size of the line and labels.
+//   convexity = The max number of walls a ray can pass through the given polygon paths. Default: 2
+//   size = The base size of the line and labels. Default: 1
 // Example(Big2D):
 //   debug_polygon(
 //       points=concat(
@@ -1386,8 +1748,9 @@ function _turtle_command(command, parm, parm2, state, index) =
 //           [for (i=[15:-1:8]) i]
 //       ]
 //   );
-module debug_polygon(points, paths, vertices=true, edges=true, convexity=2, size=1)
+module debug_polygon(points, paths, _named, vertices=true, edges=true, convexity=2, size=1)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     no_children($children);
     print_paths=is_def(paths);
     echo(points=points);
@@ -1401,8 +1764,8 @@ module debug_polygon(points, paths, vertices=true, edges=true, convexity=2, size
     }
     if (vertices)
       _debug_poly_verts(points,size);
-    if (edges)
-      for (j = [0:1:len(paths)-1]) _debug_poly_edges(j, points, paths[j], vertices, size);
+    if (vertices || edges)
+      for (j = [0:1:len(paths)-1]) _debug_poly_edges(j, points, paths[j], vertices, size, edges);
 }
 
 
@@ -1411,7 +1774,7 @@ module _debug_poly_verts(points, size)
      labels=is_vector(points[0]) ? [for(i=idx(points)) str(i)]
            :[for(j=idx(points), i=idx(points[j])) str(chr(97+j),i)];
      points = is_vector(points[0]) ? points : flatten(points);
-     dups = vector_search(points, EPSILON, points);
+     dups = vector_search(points, _EPSILON, points);
      color("red") {
         for (ind=dups){
             numstr = str_join(select(labels,ind),",");
@@ -1427,7 +1790,7 @@ module _debug_poly_verts(points, size)
 }
 
 
-module _debug_poly_edges(j,points, path,vertices,size)
+module _debug_poly_edges(j,points, path,vertices,size,edges=true)
 {  
        path = default(path, count(len(points)));
        if (vertices){
@@ -1438,7 +1801,7 @@ module _debug_poly_edges(j,points, path,vertices,size)
                 color("pink") up(0.11) cylinder(d=size*1.5, h=0.01, center=false, $fn=4);
             }
         }
-        for (i = [0:1:len(path)-1]) {
+        if (edges) for (i = [0:1:len(path)-1]) {
             midpt = (points[path[i]] + points[path[(i+1)%len(path)]])/2;
             color("blue") {
                 up(0.2) {

@@ -8,6 +8,8 @@
 // FileSummary: Masks for Phillips, Torx and square (Robertson) driver holes.
 //////////////////////////////////////////////////////////////////////
 
+_BOSL2_SCREW_DRIVED = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: screw_drive.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 include <structs.scad>
 
@@ -24,9 +26,10 @@ include <structs.scad>
 //   Creates a mask for creating a Phillips drive recess given the Phillips size.  Each mask can
 //   be lowered to different depths to create different sizes of recess.  
 // Arguments:
-//   size = The size of the bit as an integer or string.  "#0", "#1", "#2", "#3", or "#4"
+//   size = The size of the bit as an integer or string.  "#0", "#1", "#2", "#3", or "#4".  Default: "#2"
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   $fn = Facet count for the drive mask.  Default: 36
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
@@ -44,7 +47,8 @@ function _phillips_shaft(x) = [3,4.5,6,8,10][x];
 function _ph_bot_angle() = 28.0;
 function _ph_side_angle() = 26.5;
 
-module phillips_mask(size="#2", $fn=36, anchor=BOTTOM, spin=0, orient=UP) {
+module phillips_mask(size="#2", _named, $fn=36, anchor=BOTTOM, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     dummy = assert(in_list(size,["#0","#1","#2","#3","#4",0,1,2,3,4]));
     num = is_num(size) ? size : ord(size[1]) - ord("0");
     shaft = _phillips_shaft(num);
@@ -144,14 +148,24 @@ function phillips_diam(size, depth) =
 // Topics: Screws, Masks
 // See Also: phillips_mask(), hex_drive_mask(), torx_mask(),  phillips_depth(), phillips_diam(), robertson_mask()
 // Usage:
-//   hex_drive_mask(size, length, [anchor], [spin], [orient], [$slop]) [ATTACHMENTS];
+//   hex_drive_mask(size, length, [anchor=], [spin=], [orient=], [$slop=]) [ATTACHMENTS];
 // Description:
 //   Creates a mask for hex drive.  Note that the hex recess specs requires
 //   a slightly oversized recess.  You can use $slop to increase the size by 
 //   `2 * $slop` if necessary.  
 // 
-module hex_drive_mask(size,length,l,h,height,anchor,spin,orient)
+// Arguments:
+//   size = Nominal hex drive size across flats.
+//   length / l / h / height = Mask length.  Specify exactly one.
+//   ---
+//   $slop = Add twice this amount to the recess width, in addition to the built-in allowance.
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: base center
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+//   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
+
+module hex_drive_mask(size,length,_named, l,h,height,anchor,spin,orient)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
    length = one_defined([length,height,l,h],"length,height,l,h");
    realsize = 1.0072*size + 0.0341 + 2 * get_slop();  // Formula emperically determined from ISO standard
    linear_sweep(height=length,hexagon(id=realsize),anchor=anchor,spin=spin,orient=orient) children();
@@ -171,15 +185,16 @@ function hex_drive_mask(size,length,l,h,height,anchor,spin,orient) = no_function
 // Description: Creates a torx bit tip.  The anchors are located on the circumscribing cylinder.  See {{torx_info()}} for allowed sizes.
 // Arguments:
 //   size = Torx size.
-//   l = Length of bit.
+//   l = Length of bit.  Default: 5
 //   center = If true, centers mask vertically.
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Examples:
 //   torx_mask(size=30, l=10, $fa=1, $fs=1);
-module torx_mask(size, l=5, center, anchor, spin=0, orient=UP) {
+module torx_mask(size, l=5, center, _named, anchor, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     od = torx_diam(size);
     anchor = get_anchor(anchor, center, BOT, BOT);
     attachable(anchor,spin,orient, d=od, l=l) {
@@ -201,9 +216,13 @@ module torx_mask(size, l=5, center, anchor, spin=0, orient=UP) {
 // Description: Creates a torx bit 2D profile.  The anchors are located on the circumscribing circle.   See {{torx_info()}} for allowed sizes.
 // Arguments:
 //   size = Torx size.
+//   ---
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Example(2D):
 //   torx_mask2d(size=30, $fa=1, $fs=1);
-module torx_mask2d(size,anchor=CENTER,spin) {
+module torx_mask2d(size,_named, anchor=CENTER,spin) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     info = torx_info(size);
     od = info[0];
     id = info[1];
@@ -334,7 +353,7 @@ function torx_depth(size) = torx_info(size)[2];
 //   We determined the angle by doing print tests on a Prusa MK3S with $slop set to 0.05.
 // Arguments:
 //   size = The size of the square drive, as an integer from 0 to 4.
-//   extra = Extra length of drive mask to create.
+//   extra = Extra length of drive mask to create.  Default: 1
 //   ang = taper angle of each face.  Default: 2.5
 //   ---
 //   $slop = enlarge recess by this twice amount.  Default: 0
@@ -350,7 +369,8 @@ function torx_depth(size) = torx_info(size)[2];
 //       cyl(d1=2, d2=8, h=4, anchor=TOP);
 //       robertson_mask(size=2);
 //   }
-module robertson_mask(size, extra=1, ang=2.5,anchor=TOP,spin,orient) {
+module robertson_mask(size, extra=1, ang=2.5,_named, anchor=TOP,spin,orient) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     dummy=assert(is_int(size) && size>=0 && size<=4);
     Mmin = [0.0696, 0.0900, 0.1110, 0.1315, 0.1895][size];
     Mmax = [0.0710, 0.0910, 0.1126, 0.1330, 0.1910][size];
@@ -365,9 +385,8 @@ module robertson_mask(size, extra=1, ang=2.5,anchor=TOP,spin,orient) {
     Mslop=M+2*get_slop();
     Mtop = Mslop + 2*adj_ang_to_opp(F+extra,ang);
     Mbot = Mslop - 2*adj_ang_to_opp(T-F,ang);
-    anchors = [named_anchor("standard",[0,0,T-h/2], UP, 0)];
     default_tag("remove")
-      attachable(anchor,spin,orient,size=[Mbot,Mbot,T],size2=[Mtop,Mtop],anchors=anchors){
+      attachable(anchor,spin,orient,size=[Mbot,Mbot,T],size2=[Mtop,Mtop]){
         down(T/2)
             intersection(){
                 prismoid([Mbot,Mbot],[Mtop,Mtop],h=h,anchor=BOT);

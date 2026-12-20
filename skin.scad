@@ -10,9 +10,14 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Advanced Modeling
-// FileSummary: Construct 3D shapes from 2D cross sections of the desired shape.
+// FileTitle: Skinning and Texture
+// FileSummary: Join cross sections, sweep profiles, and create surface textures.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_SKIN = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: skin.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 __vnf_no_n_mesg=" texture is a VNF so it does not accept n. Set sample rate for VNF textures using the tex_samples parameter to cyl(), linear_sweep(), or rotate_sweep().";
 
@@ -30,7 +35,7 @@ __vnf_no_n_mesg=" texture is a VNF so it does not accept n. Set sample rate for 
 //   Given a list of two or more path `profiles` in 3d space, produces faces to skin a surface between
 //   the profiles.  Optionally the first and last profiles can have endcaps, or the first and last profiles
 //   can be connected together.  Each profile should be roughly planar, but some variation is allowed.
-//   Each profile must rotate in the same clockwise direction.  If called as a function, returns a
+//   Each profile must use the same winding direction.  If called as a function, returns a
 //   [VNF structure](vnf.scad) `[VERTICES, FACES]`.  If called as a module, creates a polyhedron
 //    of the skinned profiles.
 //   .
@@ -155,7 +160,7 @@ __vnf_no_n_mesg=" texture is a VNF so it does not accept n. Set sample rate for 
 //   slices = scalar or vector number of slices to insert between each pair of profiles.  Set to zero to use only the profiles you provided.  Recommend starting with a value around 10.
 //   ---
 //   refine = resample profiles to this number of points per edge.  Can be a list to give a refinement for each profile.  Recommend using a value above 10 when using the "distance" or "fast_distance" methods.  Default: 1.
-//   sampling = sampling method to use with "direct" and "reindex" methods.  Can be "length" or "segment".  Ignored if any profile pair uses either the "distance", "fast_distance", or "tangent" methods.  Default: "length".
+//   sampling = Resampling method: "length" or "segment". Must be "segment" if any connection uses "distance", "fast_distance", or "tangent"; defaults to "segment" in that case and "length" otherwise.
 //   closed = set to true to connect first and last profile (to make a torus).  Default: false
 //   caps = true to create endcap faces when closed is false.  Can be a length 2 boolean array.  Default is true if closed is false.
 //   method = method for connecting profiles, one of "distance", "fast_distance", "tangent", "direct" or "reindex".  Default: "direct".
@@ -204,7 +209,6 @@ __vnf_no_n_mesg=" texture is a VNF so it does not accept n. Set sample rate for 
 //       ]
 //   ], slices=20);
 // Example: Vaccum connector example from list-comprehension-demos
-//   include <BOSL2/rounding.scad>
 //   $fn=32;
 //   base = round_corners(square([2,4],center=true), radius=0.5);
 //   skin([
@@ -398,17 +402,19 @@ __vnf_no_n_mesg=" texture is a VNF so it does not accept n. Set sample rate for 
 //              stroke(zrot(30, p=yscale(0.5, p=circle(d=120))),width=10,closed=true);
 //          }
 //      }
-module skin(profiles, slices, refine=1, method="direct", sampling, caps, closed=false, z, style="min_edge", convexity=10,
+module skin(profiles, slices, _named, refine=1, method="direct", sampling, caps, closed=false, z, style="min_edge", convexity=10,
             anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull")
 {
-    vnf = skin(profiles, slices, refine, method, sampling, caps, closed, z, style=style);
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
+    vnf = skin(profiles=profiles, slices=slices, refine=refine, method=method, sampling=sampling, caps=caps, closed=closed, z=z, style=style);
     vnf_polyhedron(vnf,convexity=convexity,spin=spin,anchor=anchor,orient=orient,atype=atype,cp=cp)
         children();
 }
 
 
-function skin(profiles, slices, refine=1, method="direct", sampling, caps, closed=false, z, style="min_edge",
+function skin(profiles, slices, _named, refine=1, method="direct", sampling, caps, closed=false, z, style="min_edge",
               anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
   assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
   assert(is_def(slices),"\nThe slices argument must be specified.")
   assert(is_list(profiles) && len(profiles)>1, "\nMust provide at least two profiles.")
@@ -451,7 +457,7 @@ function skin(profiles, slices, refine=1, method="direct", sampling, caps, close
   assert(in_list(sampling,["length","segment"]), "\nsampling must be set to \"length\" or \"segment\".")
   assert(sampling=="segment" || (!in_list("distance",method) && !in_list("fast_distance",method) && !in_list("tangent",method)), "\nsampling is set to \"length\", which is allowed only with methods \"direct\" and \"reindex\".")
   assert(capsOK, "\ncaps must be boolean or a list of two booleans.")
-  assert(!closed || !caps, "\nCannot make closed shape with caps.")
+  assert(!closed || fullcaps==[false,false], "\nCannot make closed shape with caps.")
   let(
     profile_dim=list_shape(profiles,2),
     profiles_zcheck = (profile_dim != 2) || (profile_dim==2 && is_list(z) && len(z)==len(profiles)),
@@ -485,9 +491,12 @@ function skin(profiles, slices, refine=1, method="direct", sampling, caps, close
       !in_list(DUPLICATOR,method_type) ?
          let(
              resampled = [for(i=idx(profiles)) subdivide_path(profiles[i], max_list[i], method=sampling)],
-             fixedprof = [for(i=idx(profiles))
-                             i==0 || method[i-1]=="direct" ? resampled[i]
-                                                         : reindex_polygon(resampled[i-1],resampled[i])],
+             fixedprof = [for(i=0, prof=resampled[0]; i<len(resampled);
+                               i=i+1,
+                               prof=i<len(resampled)
+                                   ? method[i-1]=="direct" ? resampled[i] : reindex_polygon(prof,resampled[i])
+                                   : undef)
+                               prof],
              sliced = slice_profiles(fixedprof, slices, closed)
             )
             [!closed ? sliced : concat(sliced,[sliced[0]])]
@@ -568,22 +577,22 @@ function skin(profiles, slices, refine=1, method="direct", sampling, caps, close
 //   tex_rot = Rotate texture by specified angle, which must be a multiple of 90 degrees.  Default: 0
 //   tex_depth = Specify texture depth; if negative, invert the texture.  Default: 1.
 //   tex_samples = Minimum number of "bend points" to have in VNF texture tiles.  Default: 8
-//   style = The style to use when triangulating the surface of the object.  Valid values are `"default"`, `"alt"`, or `"quincunx"`.
+//   style = Triangulation style. See {{vnf_vertex_array()}} for options. Default: "default"
 //   caps = If false do not create end caps.  Can be a boolean vector.  Default: true
 //   convexity = Max number of surfaces any single ray could pass through.  Module use only.
 //   cp = Centerpoint for determining intersection anchors or centering the shape.  Determines the base of the anchor vector.  Can be "centroid", "mean", "box" or a 3D point.  Default: `"centroid"`
-//   atype = Set to "hull" or "intersect" to select anchor type.  Default: "hull"
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"origin"`
+//   atype = Set to "hull", "intersect", or "bbox" to select anchor type. Default: "hull"
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"original_base"`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Anchor Types:
 //   "hull" = Anchors to the virtual convex hull of the shape.
 //   "intersect" = Anchors to the surface of the shape.
-//   "bbox" = Anchors to the bounding box of the extruded shape.
+//   "bbox" = Anchors to the bounding box of the nominal untextured extrusion at its slice positions.
 // Named Anchors:
 //   "origin" = Centers the extruded shape vertically only, but keeps the original path positions in the X and Y.  Oriented UP.
 //   "original_base" = Keeps the original path positions in the X and Y, but at the bottom of the extrusion.  Oriented DOWN.
-//   "original_top" = Keeps the original path positions in the X and Y, but at the top of the extrusion.  Oriented UP.
+//   "original_top" = Keeps the original path positions in the X and Y, but at the top height of the extrusion.  Oriented UP.
 //   "edge0", "edge1", etc. = Center of each side edge, spin pointing up along the edge.  Can access with EDGE(i)
 //   "face0", "face1", etc. = Center of each side face, spin pointing up.  Can access with FACE(i)
 //   "top_edge0", "top_edge1", etc = Center of each top edge, spin pointing clockwise (from top). Can access with EDGE(TOP,i)
@@ -745,7 +754,7 @@ function skin(profiles, slices, refine=1, method="direct", sampling, caps, close
 
 module linear_sweep(
     region, height, center,
-    twist=0, scale=1, shift=[0,0],
+    _named, twist=0, scale=1, shift=[0,0],
     slices, maxseg, style="default", convexity, caps=true, 
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -753,6 +762,7 @@ module linear_sweep(
     cp, atype="hull", h,l,length,
     anchor, spin=0, orient=UP
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)"); 
     h = one_defined([h, height,l,length],"h,height,l,length",dflt=1);
     region = force_region(region);
     check = assert(is_region(region),"\nInput is not a region");
@@ -760,7 +770,7 @@ module linear_sweep(
         center == false? "original_base" :
         default(anchor, "original_base");
     vnf_geom = linear_sweep(
-        region, height=h, style=style, caps=caps, 
+        region=region, height=h, style=style, caps=caps, 
         twist=twist, scale=scale, shift=shift,
         texture=texture,
         tex_size=tex_size,
@@ -768,10 +778,10 @@ module linear_sweep(
         tex_counts=tex_counts,
         tex_inset=tex_inset,
         tex_rot=tex_rot,
-        tex_depth=tex_depth,
+        tex_depth=tex_depth, tex_scale=tex_scale,
         tex_samples=tex_samples,
         slices=slices,
-        maxseg=maxseg, atype=atype, 
+        maxseg=maxseg, atype=atype, cp=cp, 
         anchor="origin", _return_geom=true
     );
     attachable(anchor,spin,orient, geom=vnf_geom[1]) {
@@ -781,73 +791,147 @@ module linear_sweep(
 }
 
 
-function _make_all_prism_anchors(bot, top, startind=0) =
-  let(
-        facenormal= [
-                     for(i=idx(bot))
-                        let(
-                            edge0 = [top[i],bot[i]],                   // vertical edge at i
-                            edge1 = [select(top,i+1),select(bot,i+1)], // vertical edge at i+1
-                            facenormal = unit(unit(cross(edge1[1]-edge0[0], edge0[1]-edge0[0]))+
-                                              unit(cross(edge0[0]-edge1[1], edge1[0]-edge1[1])))
-                        )
-                        facenormal
-                    ],
-        anchors = [for(i=idx(bot))
-                      let(
 
-                           edge1 = [top[i],bot[i]],                   // vertical edge at i
-                           edge2 = [select(top,i+1),select(bot,i+1)], // vertical edge at i+1
+function _lsw_sweep_tangent(p, u, h, shift=[0,0], scale=[1,1], twist=0) =
+    let(
+        sc  = lerp([1,1], scale, u),
+        dsc = scale - [1,1],
+        q   = zrot(-twist*u, p),
+        k   = -twist*PI/180
+    )
+    [
+        dsc.x*q.x - sc.x*k*q.y + shift.x,
+        dsc.y*q.y + sc.y*k*q.x + shift.y,
+        h
+    ];
 
-                           facecenter = mean(concat(edge1,edge2)),
-                           facespin = _compute_spin(facenormal[i], UP),
+function _lsw_face_normal(path, layer, i, u, h, shift=[0,0], scale=[1,1], twist=0, p=undef) =
+    let(
+        p0  = select(path, i),
+        p1  = select(path, i+1),
+        ps  = is_undef(p)? (p0+p1)/2 : p,
+        eh  = select(layer, i+1) - select(layer, i),
+        vs  = _lsw_sweep_tangent(ps, u, h, shift=shift, scale=scale, twist=twist),
+        raw = cross(vs, eh),
+        fb  = cross(UP, eh)
+    )
+    unit(raw, error=unit(fb, error=RIGHT));
 
-                           side_edge_center = mean(edge1),
-                           side_edge_dir = top[i]-bot[i],
-                           side_edge_normal = unit(vector_bisect(facenormal[i],select(facenormal,i-1))),
-                           side_edge_spin = _compute_spin(side_edge_normal, side_edge_dir),
-                           side_edge_angle = 180-vector_angle(facenormal[i], select(facenormal,i-1)),
-                           side_edge_len = norm(side_edge_dir),
+function _lsw_seam_normal(path, layer, i, u, h, shift=[0,0], scale=[1,1], twist=0) =
+    let(
+        p  = select(path, i),
+        n0 = _lsw_face_normal(path, layer, i-1, u, h, shift=shift, scale=scale, twist=twist, p=p),
+        n1 = _lsw_face_normal(path, layer, i,   u, h, shift=shift, scale=scale, twist=twist, p=p)
+    )
+    unit(vector_bisect(n1, n0), error=unit(n1+n0, error=n1));
 
-                           top_edge_center = (edge2[0]+edge1[0])/2,
-                           top_edge_dir = edge2[0]-edge1[0],
-                           bot_edge_center = (edge1[1]+edge2[1])/2,
-                           bot_edge_dir = edge1[1]-edge2[1],
-                           topnormal = unit(facenormal[i]+UP),
-                           botnormal = unit(facenormal[i]+DOWN),
-                           topedgespin = _compute_spin(topnormal, top_edge_dir),
-                           botedgespin = _compute_spin(botnormal, bot_edge_dir),
-                           topedgeangle = 180-vector_angle(UP,facenormal[i])
-                      )
-                      each [
-                          named_anchor(str("face",i+startind), facecenter, facenormal[i], facespin),
-                          named_anchor(str("edge",i+startind), side_edge_center, side_edge_normal, side_edge_spin,
-                                       info=[["edge_angle",side_edge_angle], ["edge_length",side_edge_len]]),
-                          named_anchor(str("top_edge",i+startind), top_edge_center, topnormal, topedgespin,
-                                       info=[["edge_angle",topedgeangle],["edge_length",norm(top_edge_dir)]]),
-                          named_anchor(str("bot_edge",i+startind), bot_edge_center, botnormal, botedgespin,
-                                       info=[["edge_angle",180-topedgeangle],["edge_length",norm(bot_edge_dir)]]),
-                          named_anchor(str("top_corner",i+startind), top[i], unit(side_edge_normal+UP),
-                                       _compute_spin(unit(side_edge_normal+UP),side_edge_dir)),
-                          named_anchor(str("bot_corner",i+startind), bot[i], unit(side_edge_normal+DOWN),
-                                       _compute_spin(unit(side_edge_normal+DOWN),side_edge_dir))
-                      ]
-                  ]
-  )
-  anchors;
 
+function _make_all_linear_sweep_anchors(path, midpath, toppath, h, shift=[0,0], scale=[1,1], twist=0, startind=0) =
+    let(
+        bot = path3d(path, -h/2),
+        mid = path3d(midpath, 0),
+        top = path3d(toppath, h/2)
+    )
+    [
+        for (i=idx(path))
+            let(
+                p0 = path[i],
+
+                mid_face_normal = _lsw_face_normal(path, mid, i, 1/2, h, shift=shift, scale=scale, twist=twist),
+                top_face_normal = _lsw_face_normal(path, top, i, 1,   h, shift=shift, scale=scale, twist=twist),
+                bot_face_normal = _lsw_face_normal(path, bot, i, 0,   h, shift=shift, scale=scale, twist=twist),
+
+                facecenter = (mid[i] + select(mid, i+1)) / 2,
+                faceref = unit(point3d(shift,h)),
+                facespin   = _compute_spin(mid_face_normal, faceref),
+
+                side_edge_center = mid[i],
+                side_edge_dir    = _lsw_sweep_tangent(p0, 1/2, h, shift=shift, scale=scale, twist=twist),
+                side_edge_normal = _lsw_seam_normal(path, mid, i, 1/2, h, shift=shift, scale=scale, twist=twist),
+                side_edge_spin   = _compute_spin(side_edge_normal, side_edge_dir),
+                side_edge_angle  = 180 - vector_angle(
+                    _lsw_face_normal(path, mid, i,   1/2, h, shift=shift, scale=scale, twist=twist, p=p0),
+                    _lsw_face_normal(path, mid, i-1, 1/2, h, shift=shift, scale=scale, twist=twist, p=p0)
+                ),
+                side_edge_len = norm(top[i]-bot[i]),
+
+                top_edge_center = (top[i] + select(top, i+1)) / 2,
+                top_edge_dir    = select(top, i+1) - top[i],
+                topnormal       = unit(top_face_normal + UP, error=UP),
+                topedgespin     = _compute_spin(topnormal, top_edge_dir,UP),
+                topedgeangle    = 180 - vector_angle(UP, top_face_normal),
+
+                bot_edge_center = (bot[i] + select(bot, i+1)) / 2,
+                bot_edge_dir    = bot[i] - select(bot, i+1),
+                botnormal       = unit(bot_face_normal + DOWN, error=DOWN),
+                botedgespin     = _compute_spin(botnormal, bot_edge_dir,DOWN),
+                botedgeangle    = 180 - vector_angle(DOWN, bot_face_normal),
+
+                top_corner_pos  = top[i],
+                top_corner_norm = unit(_lsw_seam_normal(path, top, i, 1, h, shift=shift, scale=scale, twist=twist) + UP, error=UP),
+
+                bot_corner_pos  = select(bot, i),
+                bot_corner_norm = unit(_lsw_seam_normal(path, bot, i, 0, h, shift=shift, scale=scale, twist=twist) + DOWN, error=DOWN)
+            )
+            each [
+                named_anchor(str("face", i+startind), facecenter, mid_face_normal, facespin),
+                named_anchor(str("edge", i+startind), side_edge_center, side_edge_normal, side_edge_spin,
+                             info=[["edge_angle", side_edge_angle], ["edge_length", side_edge_len]]),
+                named_anchor(str("top_edge", i+startind), top_edge_center, topnormal, topedgespin,
+                             info=[["edge_angle", topedgeangle], ["edge_length", norm(top_edge_dir)]]),
+                named_anchor(str("bot_edge", i+startind), bot_edge_center, botnormal, botedgespin,
+                             info=[["edge_angle", botedgeangle], ["edge_length", norm(bot_edge_dir)]]),
+                named_anchor(str("top_corner", i+startind), top_corner_pos, top_corner_norm,
+                             _compute_spin(top_corner_norm, side_edge_dir)),
+                named_anchor(str("bot_corner", i+startind), bot_corner_pos, bot_corner_norm,
+                             _compute_spin(bot_corner_norm, side_edge_dir))
+            ]
+    ];
+
+
+
+module linear_extrude(height, v, scale, center, twist, slices, segments, convexity, h)
+{
+  attachable(no_children=true){
+     _linear_extrude(height=height, h=h, v=v, center=center, convexity=convexity,
+                     twist=twist, slices=slices, segments=segments, scale=scale) children();
+  }
+}
+
+
+module rotate_extrude(angle, start, convexity, a)
+{
+    attachable(no_children=true){
+      _rotate_extrude(angle=angle, convexity=convexity,start=start, a=a) children();
+    }
+}  
+
+     
+/// Bounds of the nominal untextured sweep, using only its profile vertices and slice positions.
+function _linear_sweep_bounds(region, h, shift, scale, twist, slices) =
+    let(
+        n = twist==0 ? 1 : slices,
+        points = path3d(flatten(region)),
+        bounds = [for(i=[0:1:n])
+            let(u=i/n,
+                mat=move(lerp([0,0,-h/2],point3d(shift,h/2),u))
+                    * scale(lerp([1,1],scale,u)) * zrot(-twist*u))
+            pointlist_bounds(apply(mat,points))]
+    )
+    pointlist_bounds(flatten(bounds));
 
 
 function linear_sweep(
     region, height, center,
-    twist=0, scale=1, shift=[0,0],
+    _named, twist=0, scale=1, shift=[0,0],
     slices, maxseg, style="default", caps=true, 
     cp, atype="hull", h,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
-    tex_scale, tex_depth, tex_samples, h, l, length, 
+    tex_scale, tex_depth, tex_samples, l, length, 
     anchor, spin=0, orient=UP, _return_geom=false
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(num_defined([tex_reps,tex_counts])<2, "\nIn linear_sweep() the 'tex_counts' parameter has been replaced by 'tex_reps'.  You cannot give both.")
     assert(num_defined([tex_scale,tex_depth])<2, "\nIn linear_sweep() the 'tex_scale' parameter has been replaced by 'tex_depth'.  You cannot give both.")
     let(
@@ -862,8 +946,14 @@ function linear_sweep(
     assert(is_vector(shift, 2), str(shift))
     assert(is_bool(caps) || is_bool_list(caps,2), "\ncaps must be boolean or a list of two booleans.")
     let(
+        scale = is_num(scale) ? [scale, scale] : point2d(scale), 
         h = one_defined([h, height,l,length],"h,height,l,length",dflt=1),
         regions = region_parts(region),
+        anchor = center==true ? "origin" : center==false ? "original_base" : default(anchor,"original_base"),
+        slices = default(slices, max(1,ceil(abs(twist)/5))),
+        slicecheck = assert(is_int(slices) && slices>0, "\nSlices must be a positive integer."),
+        topmat = move(shift) * scale(scale) * rot(-twist),                       // needed for anchoring even in texture case
+        midmat = move(shift/2) * scale(lerp([1,1],scale,1/2)) * rot(-twist/2),   // needed for anchoring even in texture case        
         vnf = !is_undef(texture)?
                         _textured_linear_sweep(
                                                region, h=h, caps=caps, 
@@ -871,15 +961,9 @@ function linear_sweep(
                                                counts=tex_reps, inset=tex_inset,
                                                rot=tex_rot, tex_scale=tex_depth,
                                                twist=twist, scale=scale, shift=shift,
-                                               style=style, samples=tex_samples)
+                                               style=style, samples=tex_samples, anchor="origin")
             : let(
                   caps = is_bool(caps) ? [caps,caps] : caps, 
-                  anchor = center==true? "origin" :
-                      center == false? "original_base" :
-                      default(anchor, "original_base"),
-                  slices = default(slices, max(1,ceil(abs(twist)/5))),
-                  scale = is_num(scale)? [scale,scale] : point2d(scale),
-                  topmat = move(shift) * scale(scale) * rot(-twist),
                   trgns = [
                       for (rgn = regions) [
                           for (path = rgn) let(
@@ -918,14 +1002,19 @@ function linear_sweep(
               vnf,
         regparts = flatten(regions),
         sizes = [0,each cumsum([for(entry=regparts) len(entry)])],
-        ganchors = [
-          for(i=idx(regparts))
-            let(
-                bot = path3d(regparts[i],-h/2),
-                top = path3d(move(shift,scale(scale, zrot(-twist, regparts[i]))),h/2)
-            )
-            each _make_all_prism_anchors(bot,top, startind=sizes[i])
-        ],    
+ganchors = [
+    for (i=idx(regparts))
+        each _make_all_linear_sweep_anchors(
+            regparts[i],
+            apply(midmat,regparts[i]),
+            apply(topmat,regparts[i]),
+            h=h,
+            shift=shift,
+            scale=scale,
+            twist=twist,
+            startind=sizes[i]
+        )
+],
         anchors = [
             named_anchor("original_base", [0,0,-h/2], DOWN),
             named_anchor("original_top", [0,0,h/2], UP),
@@ -936,11 +1025,11 @@ function linear_sweep(
             atype=="intersect"?  attach_geom(cp=cp, region=region, h=h, extent=false, shift=shift, scale=scale, twist=twist, anchors=anchors) :
             atype=="bbox"?
                 let(
-                    bounds = pointlist_bounds(flatten(region)),
+                    bounds = _linear_sweep_bounds(region,h,shift,scale,twist,slices),
                     size = bounds[1] - bounds[0],
                     midpt = (bounds[0] + bounds[1])/2
                 )
-                attach_geom(cp=[0,0,0], size=point3d(size,h), offset=point3d(midpt), shift=shift, scale=scale, twist=twist, anchors=anchors) :
+                attach_geom(cp=midpt, size=size, anchors=anchors) :
             assert(in_list(atype, ["hull","intersect","bbox"]), "\nAnchor type must be \"hull\", \"intersect\", or \"bbox\".")
     ) _return_geom ? [vnf,geom] : reorient(anchor,spin,orient, geom=geom, p=vnf);
 
@@ -993,7 +1082,8 @@ function linear_sweep(
 //   shape = The polygon or [region](regions.scad) to sweep around the Z axis.
 //   angle = If given, specifies the number of degrees to sweep the region around the Z axis, counterclockwise from the X+ axis.  Default: 360 (full rotation)
 //   ---
-//   start = Start extrusion at this angle counterclockwise from the X+ axis.  Default:0
+//   start = Start extrusion at this angle counterclockwise from the X+ axis.  Default: 0
+//   shift = Shear the revolved object so its top is displaced by this XY vector relative to its bottom.  Default: [0,0]
 //   texture = A texture name string, or a rectangular array of scalar height values (0.0 to 1.0), or a VNF tile that defines the texture to apply to vertical surfaces.  See {{texture()}} for what named textures are supported.
 //   tex_size = An optional 2D target size (2-vector or scalar) for the textures.  Actual texture sizes are scaled somewhat to evenly fit the available surface. Default: `[5,5]`
 //   tex_reps = If given instead of tex_size, a scalar or 2-vector giving the integer number of texture tile repetitions in the horizontal and vertical directions.
@@ -1011,9 +1101,11 @@ function linear_sweep(
 //   atype = Select "hull" or "intersect" anchor types.  Default: "hull"
 //   anchor = Translate so anchor point is at the origin. Default: "origin"
 //   spin = Rotate this many degrees around Z axis after anchor. Default: 0
-//   orient = Vector to rotate top toward after spin (module only)
+//   orient = Vector to rotate top toward after spin. Default: UP
 // Named Anchors:
-//   "origin" = The native position of the shape.  
+//   "origin" = The native position of the shape.
+//   "start-centroid" = When `angle<360`, the centroid of the shape, on the face at the starting face of the object
+//   "end-centroid" = When `angle<360`, the centroid of the shape, on the face at the ending face of the object
 // Anchor Types:
 //   "hull" = Anchors to the virtual convex hull of the shape.
 //   "intersect" = Anchors to the surface of the shape.
@@ -1290,158 +1382,121 @@ function linear_sweep(
 
 
 
+/// Shear after revolution: start never rotates shift, and the bottom plane remains fixed.
+function _rotate_sweep_shear(min_y, h, shift) =
+    up(min_y) * skew(sxz=shift.x/h, syz=shift.y/h) * down(min_y);
+
+/// End-face datums use the effective angle and the same affine map as the solid.
+function _rotate_sweep_anchors(region, angle, start, min_y, h, shift) =
+    angle==360 ? [] :
+    let(
+        ctr=centroid(region),
+        shear=_rotate_sweep_shear(min_y,h,shift),
+        updir=point3d(shift/h,1)
+    )
+    [for(i=[0,1])
+        let(
+            a=start+i*angle,
+            n=zrot(a,i==0 ? FWD : BACK),
+            normal=unit([n.x,n.y,-(point2d(n)*shift)/h]),
+            pos=apply(shear*zrot(a),[ctr.x,0,ctr.y])
+        )
+        named_anchor(i==0 ? "start-centroid" : "end-centroid", pos,normal,_compute_spin(normal,updir))];
+
 function rotate_sweep(
     shape, angle=360,
-    texture, tex_size=[5,5], tex_counts, tex_reps, 
+    _named, texture, tex_size=[5,5], tex_counts, tex_reps,
     tex_inset=false, tex_rot=0,
-    tex_scale, tex_depth, tex_samples, tex_aspect, pixel_aspect, 
-    tex_taper, shift=[0,0], caps, closed, 
+    tex_scale, tex_depth, tex_samples, tex_aspect, pixel_aspect,
+    tex_taper, shift=[0,0], caps, closed,
     style="min_edge", cp="centroid",
     atype="hull", anchor="origin",
-    spin=0, orient=UP, start=0, 
-    _tex_inhibit_y_slicing
+    spin=0, orient=UP, start=0,
+    _tex_inhibit_y_slicing, tex_extra, _return_geom=false
 ) =
-    assert(num_defined([closed,caps])<2, "\nIn rotate_sweep the `closed` paramter has been replaced by `caps` with the opposite meaning. You cannot give both.")
-    assert(num_defined([tex_reps,tex_counts])<2, "\nIn rotate_sweep() the 'tex_counts' parameters has been replaced by 'tex_reps'. You cannot give both.")
-    assert(num_defined([tex_scale,tex_depth])<2, "\nIn linear_sweep() the 'tex_scale' parameter has been replaced by 'tex_depth'. You cannot give both.")
-    assert(!is_path(shape) || caps || len(shape)>=3, "\n'shape' is a path and caps=false, but a closed path requires three points.")
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    assert(is_finite(angle) && angle>0 && angle<=360,"\nangle must be a positive number not more than 360")
+    assert(is_finite(start), "\nstart must be a finite angle.")
+    assert(is_vector(shift,2), "\nshift must be a 2-vector.")
+    assert(in_list(atype,_ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
+    assert(num_defined([closed,caps])<2, "\nIn rotate_sweep the `closed` parameter has been replaced by `caps` with the opposite meaning. You cannot give both.")
+    assert(num_defined([tex_reps,tex_counts])<2, "\nIn rotate_sweep() the 'tex_counts' parameter has been replaced by 'tex_reps'. You cannot give both.")
+    assert(num_defined([tex_scale,tex_depth])<2, "\nIn rotate_sweep() the 'tex_scale' parameter has been replaced by 'tex_depth'. You cannot give both.")
     let(
-         caps = is_def(caps) ? caps
-              : is_def(closed) ? !closed
-              : false,
-         tex_reps = is_def(tex_counts)? echo("In rotate_sweep() the 'tex_counts' parameter is deprecated and has been replaced by 'tex_reps'")tex_counts
-                  : tex_reps,
-         tex_depth = is_def(tex_scale)? echo("In rotate_sweep() the 'tex_scale' parameter is deprecated and has been replaced by 'tex_depth'")tex_scale
-                   : default(tex_depth,1),
-         region = _force_xplus(force_region(shape))
+        caps=is_def(caps) ? caps : is_def(closed) ? !closed : false,
+        tex_reps=is_def(tex_counts) ? echo("In rotate_sweep() the 'tex_counts' parameter is deprecated and has been replaced by 'tex_reps'.") tex_counts : tex_reps,
+        tex_depth=is_def(tex_scale) ? echo("In rotate_sweep() the 'tex_scale' parameter is deprecated and has been replaced by 'tex_depth'.") tex_scale : default(tex_depth,1),
+        region=_force_xplus(is_path(shape) && caps
+                   ? [deduplicate([[0,shape[0].y],each shape,[0,last(shape).y]])]
+                   : force_region(shape))
     )
-    assert(is_region(region), "\nshape is not a region or path.")
+    assert(is_bool(caps), "\ncaps must be boolean.")
+    assert(!is_path(shape) || caps || len(shape)>=3, "\nA closed path requires at least three points.")
+    assert(is_region(region), "\nInput is not a region or polygon.")
     let(
-        bounds = pointlist_bounds(flatten(region)),
-        min_x = bounds[0].x,
-        max_x = bounds[1].x,
-        min_y = bounds[0].y,
-        max_y = bounds[1].y,
-        h = max_y - min_y
+        bounds=pointlist_bounds(flatten(region)),
+        min_y=bounds[0].y,
+        h=bounds[1].y-min_y,
+        steps=ceil(segs(bounds[1].x)*angle/360)+(angle<360 ? 1 : 0),
+        shear=_rotate_sweep_shear(min_y,h,shift),
+        transforms=is_def(texture) ? undef :
+            [for(i=[0:1:steps-1])
+                shear * rot([90,0,start+angle-i*angle/(angle==360 ? steps : steps-1)])]
     )
-    assert(min_x>=0, "\nInput region must exist entirely in the X+ half-plane.")
-    !is_undef(texture)? _textured_revolution(
-        shape,
-        texture=texture,
-        tex_size=tex_size,
-        counts=tex_reps,
-        tex_scale=tex_depth,
-        inset=tex_inset,
-        rot=tex_rot,
-        samples=tex_samples,
-        inhibit_y_slicing=_tex_inhibit_y_slicing,
-        taper=tex_taper, tex_aspect=tex_aspect, pixel_aspect=pixel_aspect, 
-        shift=shift,
-        closed=!caps,
-        angle=angle,
-        style=style,
-        start=start
-    ) :
+    assert(bounds[0].x>=0, "\nInput region must exist entirely in the X+ half-plane.")
+    assert(h>0, "\nRevolved profile must have positive height.")
     let(
-        region = is_path(shape) && caps ? [deduplicate([[0,shape[0].y], each shape, [0,last(shape).y]])]
-               : region,
-        steps = ceil(segs(max_x) * angle / 360) + (angle<360? 1 : 0),
-        skmat = down(min_y) * skew(sxz=shift.x/h, syz=shift.y/h) * up(min_y),
-        transforms = [
-            if (angle==360) for (i=[0:1:steps-1]) skmat * rot([90,0,start+360-i*360/steps]),
-            if (angle<360) for (i=[0:1:steps-1]) skmat * rot([90,0,start+angle-i*angle/(steps-1)]),
-        ],
-        vnf = sweep(
-            region, transforms,
-            closed=angle==360,
-            caps=angle!=360,
-            style=style, cp=cp,
-            atype=atype, anchor=anchor,
-            spin=spin, orient=orient
-        )
-    ) vnf;
-
+        result=is_def(texture)
+            ? _textured_revolution(
+                is_path(shape) ? _force_xplus([shape])[0] : region,
+                texture=texture, tex_size=tex_size, counts=tex_reps,
+                tex_scale=tex_depth, inset=tex_inset, rot=tex_rot, samples=tex_samples,
+                inhibit_y_slicing=_tex_inhibit_y_slicing, taper=tex_taper,
+                tex_aspect=tex_aspect, pixel_aspect=pixel_aspect, tex_extra=tex_extra,
+                shift=shift, closed=!caps, angle=angle, style=style, start=start,
+                anchor="origin", _return_info=true)
+            : [sweep(region,transforms,closed=angle==360,caps=angle!=360,style=style,anchor="origin"),angle],
+        vnf=result[0],
+        anchors=_rotate_sweep_anchors(region,result[1],start,min_y,h,shift),
+        geom=attach_geom(vnf=vnf,cp=cp,extent=atype=="hull",anchors=anchors)
+    )
+    _return_geom ? [vnf,geom,transforms,region]
+                 : reorient(anchor,spin,orient,geom=geom,p=vnf);
 
 function _force_xplus(data) =
-  [for(part=data) [for(pt=part) approx(pt.x,0) ? [0,pt.y] : pt]];
+    [for(part=data) [for(pt=part) approx(pt.x,0) ? [0,pt.y] : pt]];
 
 module rotate_sweep(
     shape, angle=360,
-    texture, tex_size=[5,5], tex_counts, tex_reps,
+    _named, texture, tex_size=[5,5], tex_counts, tex_reps,
     tex_inset=false, tex_rot=0,
     tex_scale, tex_depth, tex_samples,
     tex_taper, shift=[0,0],
     style="min_edge",
     caps, closed, tex_extra, tex_aspect, pixel_aspect,
-    cp="centroid",
-    convexity=10,
-    atype="hull",
-    anchor="origin",
-    spin=0,
-    orient=UP, start=0, 
-    _tex_inhibit_y_slicing=false
+    cp="centroid", convexity=10, atype="hull", anchor="origin",
+    spin=0, orient=UP, start=0, _tex_inhibit_y_slicing
 ) {
-    dummy =
-       assert(num_defined([closed,caps])<2, "\nIn rotate_sweep the `closed` paramter has been replaced by `caps` with the opposite meaning.  You cannot give both.")
-       assert(num_defined([tex_reps,tex_counts])<2, "\nIn rotate_sweep() the 'tex_counts' parameters has been replaced by 'tex_reps'.  You cannot give both.")
-       assert(num_defined([tex_scale,tex_depth])<2, "\nIn rotate_sweep() the 'tex_scale' parameter has been replaced by 'tex_depth'.  You cannot give both.")
-       assert(!is_path(shape) || caps || len(shape)>=3, "\n'shape' is a path and caps=false, but a closed path requires three points.");
-    caps = is_def(caps) ? caps
-         : is_def(closed) ? !closed
-         : false;
-    tex_reps = is_def(tex_counts)? echo("In rotate_sweep() the 'tex_counts' parameter is deprecated and has been replaced by 'tex_reps'")tex_counts
-             : tex_reps;
-    tex_depth = is_def(tex_scale)? echo("In rotate_sweep() the 'tex_scale' parameter is deprecated and has been replaced by 'tex_depth'")tex_scale
-              : default(tex_depth,1);
-    region = _force_xplus(force_region(shape));
-    check = assert(is_region(region), "\nInput is not a region or polygon.");
-    bounds = pointlist_bounds(flatten(region));
-    min_x = bounds[0].x;
-    max_x = bounds[1].x;
-    min_y = bounds[0].y;
-    max_y = bounds[1].y;
-    h = max_y - min_y;
-    check2 = assert(min_x>=0, "\nInput region must exist entirely in the X+ half-plane.");
-    if (!is_undef(texture)) {
-        _textured_revolution(
-            shape,
-            texture=texture,
-            tex_size=tex_size,
-            counts=tex_reps,
-            tex_scale=tex_depth,
-            inset=tex_inset,
-            rot=tex_rot,
-            samples=tex_samples,
-            taper=tex_taper,
-            shift=shift,tex_extra=tex_extra,tex_aspect=tex_aspect, pixel_aspect=pixel_aspect, 
-            closed=!caps,
-            inhibit_y_slicing=_tex_inhibit_y_slicing,
-            angle=angle,
-            style=style,
-            atype=atype, anchor=anchor, 
-            spin=spin, orient=orient, start=start
-        ) children();
-    } else {
-        region = is_path(shape) && caps ? [deduplicate([[0,shape[0].y], each shape, [0,last(shape).y]])]
-               : region;
-        steps = ceil(segs(max_x) * angle / 360) + (angle<360? 1 : 0);
-        skmat = down(min_y) * skew(sxz=shift.x/h, syz=shift.y/h) * up(min_y);
-        transforms = [
-            if (angle==360) for (i=[0:1:steps-1]) skmat * rot([90,0,start+360-i*360/steps]),
-            if (angle<360) for (i=[0:1:steps-1]) skmat * rot([90,0,start+angle-i*angle/(steps-1)]),
-        ];
-        sweep(
-            region, transforms,
-            closed=angle==360,
-            caps=angle!=360,
-            style=style, cp=cp,
-            convexity=convexity,
-            atype=atype, anchor=anchor,
-            spin=spin, orient=orient
-        ) children();
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
+    result=rotate_sweep(shape=shape,angle=angle,texture=texture,tex_size=tex_size,
+        tex_counts=tex_counts,tex_reps=tex_reps,tex_inset=tex_inset,tex_rot=tex_rot,
+        tex_scale=tex_scale,tex_depth=tex_depth,tex_samples=tex_samples,
+        tex_taper=tex_taper,shift=shift,style=style,caps=caps,closed=closed,
+        tex_extra=tex_extra,tex_aspect=tex_aspect,pixel_aspect=pixel_aspect,
+        cp=cp,atype=atype,start=start,_tex_inhibit_y_slicing=_tex_inhibit_y_slicing,
+        _return_geom=true);
+    // Preserve sweep attachment metadata for the untextured sweep.
+    $sweep_transforms=result[2];
+    $sweep_shape=result[3];
+    $sweep_closed=angle==360;
+    $sweep_path=undef;
+    $sweep_scales=undef;
+    $sweep_twist=undef;
+    attachable(anchor,spin,orient,geom=result[1]) {
+        vnf_polyhedron(result[0],convexity=convexity);
+        children();
     }
 }
-
 
 
 // Function&Module: spiral_sweep()
@@ -1450,11 +1505,14 @@ module rotate_sweep(
 // Topics: Extrusion, Sweep, Spiral
 // See Also: thread_helix(), linear_sweep(), rotate_sweep(), sweep(), path_sweep(), offset_sweep()
 // Usage: As Module
-//   spiral_sweep(poly, h, r|d=, turns, [taper=], [center=], [taper1=], [taper2=], [internal=], ...)[ATTACHMENTS];
-//   spiral_sweep(poly, h, r1=|d1=, r2=|d2=, turns, [taper=], [center=], [taper1=], [taper2=], [internal=], ...)[ATTACHMENTS];
+//   spiral_sweep(poly, h, r|d=, [turns], [lead_in=|lead_in_ang=], [lead_in_shape=], [internal=], ...)[ATTACHMENTS];
+//   spiral_sweep(poly, h, r1=|d1=, r2=|d2=, [turns=], [lead_in1=], [lead_in2=], [lead_in_shape=], [internal=], ...)[ATTACHMENTS];
 // Usage: As Function
-//   vnf = spiral_sweep(poly, h, r|d=, turns, ...);
-//   vnf = spiral_sweep(poly, h, r1=|d1=, r1=|d2=, turns, ...);
+//   vnf = spiral_sweep(poly, h, r|d=, [turns], ...);
+//   vnf = spiral_sweep(poly, h, r1=|d1=, r2=|d2=, [turns=], ...);
+// Usage: With profile remapping
+//   spiral_sweep(poly, h, r|d=, [turns=], profile_map=, [phase=], ...) [ATTACHMENTS];
+//   vnf = spiral_sweep(poly, h, r|d=, [turns=], profile_map=, [phase=], ...);
 // Description:
 //   Takes a closed 2D polygon path, centered on the XY plane, and sweeps/extrudes it along a 3D spiral path
 //   of a given radius, height, and degrees of rotation.  The origin in the profile traces out the helix of the specified radius.
@@ -1466,16 +1524,40 @@ module rotate_sweep(
 //   If you give a positive value, the extrusion is lengthenend by the specified distance or angle; if you give a negative
 //   value then the scaled end is included in the extrusion length specified by `turns`.  If the value is zero then no scaled ends
 //   are produced.  The shape of the scaled ends can be controlled with the lead_in_shape parameter.  Supported options are "sqrt", "linear"
-//   "smooth" and "cut".  
+//   "smooth" and "cut". The extended "scaling" and "recession" methods use a circular radial descent.
+//   The former scales about the crown center, with axial scale `0.25+0.75*sqrt(radial_scale)`;
+//   the latter translates the profile radially without changing its shape.
+//   Both require a cylindrical sweep and accept either length, angle, or `lead_in_radius`.
+//   The general sweep retains 5% radial height at the terminal section; it does not know a supporting wall.
+//   Recession can carry the root below its original level. The caller must provide suitable supporting material.
+//   Bottle constructors separately bound hidden material and close their ends inside the wall.
+//   A specific end dimension replaces the common dimension, including its dimension type.
 //   .
 //   The inside argument changes how the extrusion lead-in sections are formed.  If it is true then they scale
-//   toward the outside, like would be needed for internal threading.  If internal is fale then the lead-in sections scale
+//   toward the outside, like would be needed for internal threading.  If internal is false then the lead-in sections scale
 //   toward the inside, like would be appropriate for external threads.  
+//   .
+//   A `profile_map` function changes the cross section at each sample. It receives the original profile
+//   in clockwise order, the axial position `z` from the nominal bottom, and the actual faceted reference
+//   radius `ref_r`. Added end extensions can have `z` below zero or above `h`. The returned points use
+//   the same radial/axial coordinates as `poly`, before sweep placement and conical skew.
+//   .
+//   Every returned section must have the same number of finite 2D points, clockwise winding, and
+//   consistent point correspondence. Consecutive coincident points are allowed. Avoid self-intersections;
+//   fully collinear end sections can fail during cap triangulation.
+//   .
+//   Remapping replaces lead-in scaling. The lead-in lengths or angles still specify extensions and
+//   the regions refined by `lead_in_sample`. Do not combine a remapper with any `lead_in_shape` option.
+//   Do not supply radius controls with an explicit remapper. The `internal` switch does not change the remapper. Increase angular resolution for rapidly changing
+//   profiles elsewhere along the sweep. The attachment envelope is not recalculated from mapped sections.
+//   .
+//   Unlike `spin`, `phase` changes the starting angle while preserving alignment with the unrotated
+//   reference cylinder's facet grid. It does not rotate ordinary children.
 // Arguments:
 //   poly = Array of points of a polygon path, to be extruded.
-//   h = height of the spiral extrusion path
+//   h / height / l / length = height of the spiral extrusion path
 //   r = Radius of the spiral extrusion path
-//   turns = number of revolutions to include in the spiral
+//   turns = number of revolutions to include in the spiral. Default: 1
 //   ---
 //   d = Diameter of the spiral extrusion path.
 //   d1/r1 = Bottom inside diameter or radius of spiral to extrude along.
@@ -1486,17 +1568,33 @@ module rotate_sweep(
 //   lead_in_ang = Specify angular  length of the lead-in scaled section of the spiral
 //   lead_in_ang1 = Specify angular length of the lead-in scaled section of the spiral at the bottom
 //   lead_in_ang2 = Specify angular length of the lead-in scaled section of the spiral at the top
+//   lead_in_radius = Circular radius for the extended scaling/recession methods; alternative to length or angle.
+//   lead_in_radius1 = Lower-end circular radius override.
+//   lead_in_radius2 = Upper-end circular radius override.
 //   lead_in_shape = Specify the shape of the thread lead in by giving a text string or function.  Default: "sqrt"
 //   lead_in_shape1 = Specify the shape of the thread lead-in at the bottom by giving a text string or function.  
 //   lead_in_shape2 = Specify the shape of the thread lead-in at the top by giving a text string or function.
 //   lead_in_sample = Factor to increase sample rate in the lead-in section.  Default: 10
 //   internal = if true make internal threads.  The only effect this has is to change how the extrusion lead-in section are formed. When true, the extrusion scales toward the outside; when false, it scales toward the inside.  Default: false
+//   profile_map = Function `f(profile, z, ref_r)` returning the section at axial position `z`. Replaces lead-in scaling. Default: no remapping
+//   phase = Starting angle in degrees without rotating the facet grid. Default: `0`
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   poly = [[-10,0], [-3,-5], [3,-5], [10,0], [0,-30]];
 //   spiral_sweep(poly, h=200, r=50, turns=3, $fn=36);
+// Example(3D,NoAxes,NoScales): Change cross-section width along a helix.
+//   p = [[0,-1],[0,1],[2,1],[2,-1]];
+//   spiral_sweep(p, h=20, r=12, turns=1.2, phase=17,
+//       profile_map=function(profile,z,ref_r)
+//           [for(q=profile) [q.x, q.y*(1+.3*sin(18*z))]], $fn=72);
+// Example(3D,NoAxes,NoScales): Crown-centered circular scaling.
+//   p=[[0,-1],[1,-.3],[1,.3],[0,1]];
+//   spiral_sweep(p,h=10,r=12,turns=2,lead_in_radius=4,lead_in_shape="scaling",$fn=72);
+// Example(3D,NoAxes,NoScales): Recession with a specified circumferential length.
+//   p=[[0,-1],[1,-.3],[1,.3],[0,1]];
+//   spiral_sweep(p,h=10,r=12,turns=2,lead_in=4,lead_in_shape="recession",$fn=72);
 _leadin_ogive=function (x,L) 
      let( minscale = .05,
           r=(L^2+(1-minscale^2))/2/(1-minscale),
@@ -1524,25 +1622,113 @@ _leadin_linear = function(x,L)
    : let(scale = lerp(minscale,1,x))
      [lerp(scale,1,.25),scale];
 
+_leadin_scaling = function(back,tip,center,limit)
+    let(s=max(0,min(1,(limit-back)/(tip-back))),w=.25+.75*sqrt(s))
+    [s,w,(1-s)*back,(1-w)*center];
+_leadin_recession = function(back,tip,center,limit) [1,1,limit-tip,0];
+
 _lead_in_table = [
      ["default", _leadin_sqrt],
      ["sqrt", _leadin_sqrt],
      ["cut", _leadin_cut],
      ["smooth", _leadin_ogive],
-     ["linear", _leadin_linear]
+     ["linear", _leadin_linear],
+     ["scaling", _leadin_scaling, "extended"],
+     ["recession", _leadin_recession, "extended"]
 ];
 
       
+
+// Extended entries are prepared once per end. Existing callbacks keep f(u,L).
+function _ss_leadin_entry(shape) =
+    is_func(shape) ? ["custom",shape] :
+    assert(is_string(shape), "\nlead_in_shape must be a function or string.")
+    let(i=search([shape],_lead_in_table,0)[0])
+    assert(i!=[],str("\nUnknown lead_in_shape, \"",shape,"\"."))
+    _lead_in_table[i[0]];
+function _ss_extended(entry) = len(entry)>2 && entry[2]=="extended";
+
+// A specific end replaces the common dimension even when its dimension type differs.
+function _ss_end_dimension(L,A,R,Lend,Aend,Rend) =
+    assert(num_defined([L,A,R])<=1, "\nGive only one common lead-in length, angle, or radius.")
+    assert(num_defined([Lend,Aend,Rend])<=1, "\nGive only one lead-in length, angle, or radius for each end.")
+    let(v=any_defined([Lend,Aend,Rend])?[Lend,Aend,Rend]:[L,A,R])
+    assert(all([for(x=v) is_undef(x) || is_finite(x)]), "\nLead-in dimensions must be finite scalars.")
+    assert(is_undef(v[2]) || v[2]>0, "\nlead_in_radius must be positive.") v;
+
+// Circle tangent to a cylindrical crest, evaluated on the branch adjacent to the crest.
+function _ss_circle_limit(tip,R,angle,internal=false) =
+    let(c=internal?tip+R:tip-R,disc=R*R-c*c*sin(angle)*sin(angle))
+    c*cos(angle)+(internal?-1:1)*sqrt(max(0,disc));
+function _ss_circle_angle(tip,target,R,internal=false) =
+    assert(is_finite(R) && R>0 && tip>0 && target>0,
+           "\nCircular lead-ins require positive finite radii.")
+    let(c=internal?tip+R:tip-R,co=(target*target+c*c-R*R)/(2*target*c))
+    assert(c>0 && (internal?target>tip:target<tip) && co>=-1-1e-9 && co<=1+1e-9,
+           "\nThe lead-in circle cannot connect the crest to the terminal radius.")
+    let(a=acos(min(1,max(-1,co))))
+    assert(abs(_ss_circle_limit(tip,R,a,internal)-target)<1e-7*max(1,tip,target),
+           "\nThe lead-in circle reaches the terminal radius on the wrong branch.") a;
+function _ss_circle_radius(tip,target,angle,internal=false) =
+    assert(is_finite(angle) && angle>0 && angle<180,
+           "\nA circular lead-in must span more than zero and less than 180 degrees.")
+    let(d=2*(internal?-1:1)*(tip-target*cos(angle)))
+    assert(d>0, "\nThis lead-in extent cannot define a tangent circle for the radial geometry.")
+    let(R=((tip-target)*(tip-target)+2*tip*target*(1-cos(angle)))/d,
+        actual=_ss_circle_angle(tip,target,R,internal))
+    assert(abs(actual-angle)<1e-6,
+           "\nThis lead-in is too short to reach the terminal radius on the tangent branch.") R;
+
+// [signed angular extent, radius]. Zero extent has no circle or taper.
+function _ss_circle_end(dim,reference,tip,target,internal=false) =
+    let(a=is_def(dim[2])?undef:is_def(dim[1])?dim[1]:default(dim[0],0)*180/(PI*reference))
+    is_def(a) && a==0 ? [0,undef] :
+    let(R=is_def(dim[2])?dim[2]:_ss_circle_radius(tip,target,abs(a),internal),
+        angle=_ss_circle_angle(tip,target,R,internal))
+    [is_def(a)?sign(a)*angle:angle,R];
+
+// Midpoint of the crest extent, independent of the density of its vertices.
+function _ss_crest_center(poly,internal=false) =
+    let(tip=internal?min([for(p=poly)p.x]):max([for(p=poly)p.x]),
+        ys=[for(p=poly) if(abs(p.x-tip)<1e-9*max(1,abs(tip))) p.y])
+    (min(ys)+max(ys))/2;
+
+// Compact affine coefficients: radial scale, axial scale, radial/axial offsets.
+function _ss_taper_coeff(shape,back,tip,center,limit) =
+    shape=="scaling"?_leadin_scaling(back,tip,center,limit):
+    assert(shape=="recession", "\nUnknown extended taper shape.")
+    _leadin_recession(back,tip,center,limit);
+function _ss_taper_matrix(coeff) =
+    [[coeff[0],0,0,coeff[2]],[0,coeff[1],0,coeff[3]],[0,0,1,0],[0,0,0,1]];
+function _ss_leadin_plan(entry,dim,reference,back,tip,internal=false) =
+    !_ss_extended(entry) ?
+        assert(is_undef(dim[2]),"\nlead_in_radius requires scaling or recession.")
+        [is_def(dim[1])?dim[1]:default(dim[0],0)*180/(PI*reference),undef] :
+    // A general sweep does not know its supporting wall. Keep a 5% terminal section.
+    _ss_circle_end(dim,reference,reference+tip,reference+back+.05*(tip-back),internal);
+function _ss_extended_matrix(entry,plan,angle,reference,back,tip,center,internal) =
+    let(limit=_ss_circle_limit(reference+tip,plan[1],angle,internal)-reference,
+        coeff=entry[1](back,tip,center,limit)) _ss_taper_matrix(coeff);
+
 function _ss_polygon_r(N,theta) =
         let( alpha = 360/N )
         cos(alpha/2)/(cos(posmod(theta,alpha)-alpha/2));
-function spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=false,
+function spiral_sweep(poly, h, r, turns=1, _named, taper, r1, r2, d, d1, d2, internal=false,
                       lead_in_shape,lead_in_shape1, lead_in_shape2,
                       lead_in, lead_in1, lead_in2,
                       lead_in_ang, lead_in_ang1, lead_in_ang2,
+                      lead_in_radius, lead_in_radius1, lead_in_radius2,
                       height,l,length,
                       lead_in_sample = 10,
-                      anchor=CENTER, spin=0, orient=UP) =
+                      anchor=CENTER, spin=0, orient=UP, profile_map, phase) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+    let(h=one_defined([h,height,l,length],"h,height,l,length"), phase=default(phase,0))
+    assert(is_finite(phase), "\nphase must be a finite angle.")
+    assert(is_undef(profile_map) || is_func(profile_map), "\nprofile_map must be a function.")
+    assert(is_undef(profile_map) || num_defined([lead_in_shape,lead_in_shape1,lead_in_shape2])==0,
+           "\nCannot combine profile_map with lead_in_shape, lead_in_shape1 or lead_in_shape2.")
+    assert(is_undef(profile_map) || !any_defined([lead_in_radius,lead_in_radius1,lead_in_radius2]),
+           "\nCannot combine profile_map with lead_in_radius controls.")
     assert(is_num(turns) && turns != 0, "\nturns must be a nonzero number.")
     assert(all_positive([h]), "\nSpiral height must be a positive number.")
     let(
@@ -1553,40 +1739,31 @@ function spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fa
         yctr = (bounds[0].y+bounds[1].y)/2,
         xmin = bounds[0].x,
         xmax = bounds[1].x,
-        poly = path3d(clockwise_polygon(poly)),
+        profile = clockwise_polygon(poly),
+        poly = path3d(profile),
         sides = segs(max(r1,r2)),
         ang_step = 360/sides,
         turns = abs(turns),
-        lead_in1 = first_defined([lead_in1, lead_in]),
-        lead_in2 = first_defined([lead_in2, lead_in]),
-        lead_in_ang1 =
-                      let(
-                           user_ang = first_defined([lead_in_ang1,lead_in_ang])
-                      )
-                      assert(is_undef(user_ang) || is_undef(lead_in1), "\nCannot define lead_in/lead_in1 by both length and angle.")
-                      is_def(user_ang) ? user_ang : default(lead_in1,0)*360/(2*PI*r1),
-        lead_in_ang2 =
-                      let(
-                           user_ang = first_defined([lead_in_ang2,lead_in_ang])
-                      )
-                      assert(is_undef(user_ang) || is_undef(lead_in2), "\nCannot define lead_in/lead_in2 by both length and angle.")
-                      is_def(user_ang) ? user_ang : default(lead_in2,0)*360/(2*PI*r2),
+        lead_in_shape1 = first_defined([lead_in_shape1,lead_in_shape,"default"]),
+        lead_in_shape2 = first_defined([lead_in_shape2,lead_in_shape,"default"]),
+        entry1 = _ss_leadin_entry(lead_in_shape1),
+        entry2 = _ss_leadin_entry(lead_in_shape2),
+        extended1 = _ss_extended(entry1), extended2 = _ss_extended(entry2),
+        cylindrical = assert(!(extended1 || extended2) || r1==r2,
+            "\nExtended lead-in shapes currently require a cylindrical sweep.") true,
+        back = internal?xmax:xmin, tip=internal?xmin:xmax,
+        crown = extended1 || extended2 ? _ss_crest_center(profile,internal) : yctr,
+        dim1 = _ss_end_dimension(lead_in,lead_in_ang,lead_in_radius,lead_in1,lead_in_ang1,lead_in_radius1),
+        dim2 = _ss_end_dimension(lead_in,lead_in_ang,lead_in_radius,lead_in2,lead_in_ang2,lead_in_radius2),
+        plan1 = _ss_leadin_plan(entry1,dim1,r1,back,tip,internal),
+        plan2 = _ss_leadin_plan(entry2,dim2,r2,back,tip,internal),
+        lead_in_ang1 = cylindrical ? plan1[0] : 0,
+        lead_in_ang2 = plan2[0],
         minang = -max(0,lead_in_ang1),
-        maxang = 360*turns + max(0,lead_in_ang2),
+        maxang = 360*turns+max(0,lead_in_ang2),
         cut_ang1 = minang+abs(lead_in_ang1),
-        cut_ang2 = maxang-abs(lead_in_ang2),        
-        lead_in_shape1 = first_defined([lead_in_shape1, lead_in_shape, "default"]),
-        lead_in_shape2 = first_defined([lead_in_shape2, lead_in_shape, "default"]),             
-        lead_in_func1 = is_func(lead_in_shape1) ? lead_in_shape1
-                      : assert(is_string(lead_in_shape1),"\nlead_in_shape/lead_in_shape1 must be a function or string.")
-                        let(ind = search([lead_in_shape1], _lead_in_table,0)[0])
-                        assert(ind!=[],str("\nUnknown lead_in_shape, \"",lead_in_shape1,"\"."))
-                        _lead_in_table[ind[0]][1],
-        lead_in_func2 = is_func(lead_in_shape2) ? lead_in_shape2
-                      : assert(is_string(lead_in_shape2),"\nlead_in_shape/lead_in_shape2 must be a function or string.")
-                        let(ind = search([lead_in_shape2], _lead_in_table,0)[0])
-                        assert(ind!=[],str("\nUnknown lead_in_shape, \"",lead_in_shape2,"\"."))
-                        _lead_in_table[ind[0]][1]
+        cut_ang2 = maxang-abs(lead_in_ang2),
+        lead_in_func1 = entry1[1], lead_in_func2=entry2[1]
     )
     assert( cut_ang1<cut_ang2, "\nTapers are too long to fit.")
     assert( all_positive([r1,r2]), "\nDiameter/radius must be positive.")
@@ -1595,18 +1772,25 @@ function spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fa
         // This complicated sampling scheme is designed to ensure that faceting always starts at angle zero
         // for alignment with cylinders, and there is always a facet boundary at the $fn specified locations, 
         // regardless of what kind of subsampling occurs for tapers.
-        orig_anglist = [
+        grid_offset = posmod(-dir*phase,ang_step),
+        orig_anglist = phase==0 ? [
             if (minang<0) minang,
-            each reverse([for(ang = [-ang_step:-ang_step:minang+EPSILON]) ang]),
-            for(ang = [0:ang_step:maxang-EPSILON]) ang,
+            each reverse([for(ang = [-ang_step:-ang_step:minang+_EPSILON]) ang]),
+            for(ang = [0:ang_step:maxang-_EPSILON]) ang,
+            maxang
+        ] : [
+            minang,
+            for(k=[ceil((minang-grid_offset+_EPSILON)/ang_step):1:
+                   floor((maxang-grid_offset-_EPSILON)/ang_step)])
+                grid_offset+k*ang_step,
             maxang
         ],
         anglist = [
-           for(a=orig_anglist) if (a<cut_ang1-EPSILON) a,
+           for(a=orig_anglist) if (a<cut_ang1-_EPSILON) a,
            cut_ang1,
-           for(a=orig_anglist) if (a>cut_ang1+EPSILON && a<cut_ang2-EPSILON) a,
+           for(a=orig_anglist) if (a>cut_ang1+_EPSILON && a<cut_ang2-_EPSILON) a,
            cut_ang2,
-           for(a=orig_anglist) if (a>cut_ang2+EPSILON) a
+           for(a=orig_anglist) if (a>cut_ang2+_EPSILON) a
         ],
         interp_ang = [
                       for(i=idx(anglist,e=-2)) 
@@ -1620,17 +1804,30 @@ function spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fa
         skewmat = affine3d_skew_xz(xa=atan2(r2-r1,h)),
         points = [
             for (a = interp_ang) let (
-                hsc = a<cut_ang1 ? lead_in_func1((a-minang)/abs(lead_in_ang1),abs(lead_in_ang1)*2*PI*r1/360)
+                extended = a<cut_ang1 ? extended1 : a>cut_ang2 ? extended2 : false,
+                hsc = is_def(profile_map) || extended ? [1,1]
+                    : a<cut_ang1 ? lead_in_func1((a-minang)/abs(lead_in_ang1),abs(lead_in_ang1)*2*PI*r1/360)
                     : a>cut_ang2 ? lead_in_func2((maxang-a)/abs(lead_in_ang2),abs(lead_in_ang2)*2*PI*r2/360)
                     : [1,1],
                 u = a/(360*turns), 
                 r = lerp(r1,r2,u),
-                mat = affine3d_zrot(dir*a)
-                    * affine3d_translate([_ss_polygon_r(sides,dir*a)*r, 0, h * (u-0.5)])
+                theta = phase+dir*a,
+                ref_r = _ss_polygon_r(sides,theta)*r,
+                mapped = is_undef(profile_map) ? poly :
+                    let(section = profile_map(profile, h*u, ref_r))
+                    assert(is_path(section,2) && len(section)==len(profile),
+                           str("\nprofile_map must return ",len(profile)," finite 2D points at axial position ",h*u,"."))
+                    path3d(section),
+                placement = affine3d_zrot(theta)
+                    * affine3d_translate([ref_r, 0, h * (u-0.5)])
                     * affine3d_xrot(90)
-                    * skewmat
-                    * scale([hsc.y,hsc.x,1], cp=[internal ? xmax : xmin, yctr, 0]),
-                pts = apply(mat, poly)
+                    * skewmat,
+                mat = is_def(profile_map) ? placement : extended ?
+                    placement * (a<cut_ang1 ?
+                        _ss_extended_matrix(entry1,plan1,cut_ang1-a,r1,back,tip,crown,internal) :
+                        _ss_extended_matrix(entry2,plan2,a-cut_ang2,r2,back,tip,crown,internal)) :
+                    placement * scale([hsc.y,hsc.x,1], cp=[internal ? xmax : xmin, yctr, 0]),
+                pts = apply(mat, mapped)
             ) pts
         ],
         vnf = vnf_vertex_array(
@@ -1644,20 +1841,23 @@ function spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fa
 
 
 
-module spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=false,
+module spiral_sweep(poly, h, r, turns=1, _named, taper, r1, r2, d, d1, d2, internal=false,
                     lead_in_shape,lead_in_shape1, lead_in_shape2,
                     lead_in, lead_in1, lead_in2,
                     lead_in_ang, lead_in_ang1, lead_in_ang2,
+                      lead_in_radius, lead_in_radius1, lead_in_radius2,
                     height,l,length,
                     lead_in_sample=10,
-                    anchor=CENTER, spin=0, orient=UP)
+                    anchor=CENTER, spin=0, orient=UP, profile_map, phase)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     vnf = spiral_sweep(poly=poly, h=h, r=r, turns=turns, r1=r1, r2=r2, d=d, d1=d1, d2=d2, internal=internal,
                        lead_in_shape=lead_in_shape,lead_in_shape1=lead_in_shape1, lead_in_shape2=lead_in_shape2,
                        lead_in=lead_in, lead_in1=lead_in1, lead_in2=lead_in2,
                        lead_in_ang=lead_in_ang, lead_in_ang1=lead_in_ang1, lead_in_ang2=lead_in_ang2,
-                       height=height,l=length,length=length,
-                       lead_in_sample=lead_in_sample);
+                       lead_in_radius=lead_in_radius,lead_in_radius1=lead_in_radius1,lead_in_radius2=lead_in_radius2,
+                       height=height,l=l,length=length,
+                       lead_in_sample=lead_in_sample, profile_map=profile_map, phase=phase);
     h = one_defined([h,height,length,l],"h,height,length,l");
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d);
@@ -1678,7 +1878,7 @@ module spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fals
 // Synopsis: Sweep a 2d polygon path along a 2d or 3d path. 
 // SynTags: VNF, Geom
 // Topics: Extrusion, Sweep, Paths, Textures
-// See Also: sweep_attach(), linear_sweep(), rotate_sweep(), sweep(), spiral_sweep(), path_sweep2d(), offset_sweep()
+// See Also: sweep_attach(), linear_sweep(), rotate_sweep(), sweep(), spiral_sweep(), path_sweep2d(), offset_sweep(), bezier_sweep()
 // Usage: As module
 //   path_sweep(shape, path, [method], [normal=], [closed=], [twist=], [twist_by_length=], [symmetry=], [scale=], [scale_by_length=], [last_normal=], [tangent=], [uniform=], [relaxed=], [caps=], [style=], [convexity=], [anchor=], [cp=], [spin=], [orient=], [atype=]) [ATTACHMENTS];
 // Usage: As function
@@ -1794,7 +1994,7 @@ module spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fals
 //   a list of normal vectors for every path point.  The normal you supply is projected to be orthogonal to the tangent to the
 //   path, and the Y direction of your shape is aligned with the projected normal. (This is different from the "natural" method.)
 //   Careless choice of a normal may result in a twist in the shape, or an error if your normal is parallel to the path tangent.
-//   If you set `relax=true` then the condition that the cross sections are orthogonal to the path is relaxed and the swept object
+//   If you set `relaxed=true` then the condition that the cross sections are orthogonal to the path is relaxed and the swept object
 //   uses the actual specified normal.  In this case, the tangent is projected to be orthogonal to your supplied normal to define
 //   the cross section orientation.  Specifying a list of normal vectors gives you complete control over the orientation of your
 //   cross sections and can be useful if you want to position your model to be on the surface of some solid.
@@ -1864,7 +2064,7 @@ module spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fals
 //   atype  = Select "hull" or "intersect" anchor types.  Default: "hull"
 //   cp = Centerpoint for determining "intersect" anchors or centering the shape.  Determintes the base of the anchor vector.  Can be "centroid", "mean", "box" or a 3D point.  Default: "centroid"
 // Side Effects:
-//   `$sweep_path` is set to the path thd defining the swept object
+//   `$sweep_path` is set to the path defining the swept object
 //   `$sweep_shape` is set to the shape being swept
 //   `$sweep_closed` is true if the sweep is closed and false otherwise
 //   `$sweep_transforms` is set to the array of transformation matrices that define the swept object.
@@ -2202,16 +2402,22 @@ module spiral_sweep(poly, h, r, turns=1, taper, r1, r2, d, d1, d2, internal=fals
 //   path_sweep(circle(r=5), arc(r=15, angle=[180,330]),caps=[true, -3]);
 
 
-module path_sweep(shape, path, method="incremental", normal, closed, twist=0, twist_by_length=true, scale=1, scale_by_length=true,
+module path_sweep(shape, path, method="incremental", _named, normal, closed, twist=0, twist_by_length=true, scale=1, scale_by_length=true,
                   symmetry=1, last_normal, tangent, uniform=true, relaxed=false, caps, style="min_edge", convexity=10,
                   anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull",profiles=false,width=1,
                   texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, 
                   tex_depth=1, tex_extra, tex_skip)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    closed=default(closed,is_1region(path));
+    path=force_path(path);
     dummy = assert(is_region(shape) || is_path(shape,2), "\nshape must be a 2D path or region.")
             assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".");
-    trans_scale = path_sweep(shape, path, method, normal, closed, twist, twist_by_length, scale, scale_by_length,
-                            symmetry, last_normal, tangent, uniform, relaxed, caps, style, transforms=true,_return_scales=true);
+    caps = !closed ? caps
+         : assert(is_undef(caps) || caps==false || caps==[false,false], "Cannot specify caps when closed=true")
+           false; 
+    trans_scale = path_sweep(shape=shape, path=path, method=method, normal=normal, closed=closed, twist=twist, twist_by_length=twist_by_length, scale=scale, scale_by_length=scale_by_length,
+                            symmetry=symmetry, last_normal=last_normal, tangent=tangent, uniform=uniform, relaxed=relaxed, caps=caps, style=style, transforms=true,_return_scales=true);
     transforms = trans_scale[0];
     scales = trans_scale[1];
     firstscale = is_num(scales[0]) ? 1/scales[0] : [1/scales[0].x, 1/scales[0].y];
@@ -2255,16 +2461,18 @@ module path_sweep(shape, path, method="incremental", normal, closed, twist=0, tw
 }
 
 
-function path_sweep(shape, path, method="incremental", normal, closed, twist=0, twist_by_length=true, scale=1, scale_by_length=true, 
+function path_sweep(shape, path, method="incremental", _named, normal, closed, twist=0, twist_by_length=true, scale=1, scale_by_length=true, 
                     symmetry=1, last_normal, tangent, uniform=true, relaxed=false, caps, style="min_edge", transforms=false,
                     texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, 
                     tex_depth=1, tex_extra, tex_skip,
                     anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull",_return_scales=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
   is_1region(path) ? path_sweep(shape=shape,path=path[0], method=method, normal=normal, closed=default(closed,true), 
                                 twist=twist, scale=scale, scale_by_length=scale_by_length, twist_by_length=twist_by_length, symmetry=symmetry, last_normal=last_normal,
                                 tangent=tangent, uniform=uniform, relaxed=relaxed, caps=caps, style=style, transforms=transforms,
-                                texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, 
-                                tex_depth=1, tex_extra, tex_skip,
+                                texture=texture, tex_reps=tex_reps, tex_size=tex_size, tex_samples=tex_samples,
+                                tex_inset=tex_inset, tex_rot=tex_rot, tex_depth=tex_depth,
+                                tex_extra=tex_extra, tex_skip=tex_skip,
                                 anchor=anchor, cp=cp, spin=spin, orient=orient, atype=atype, _return_scales=_return_scales) :
   let(closed=default(closed,false))
   assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
@@ -2272,7 +2480,8 @@ function path_sweep(shape, path, method="incremental", normal, closed, twist=0, 
   assert(closed || symmetry==1, "\nsymmetry must be 1 when closed=false.")
   assert(is_integer(symmetry) && symmetry>0, "\nsymmetry must be a positive integer.")
   let(path = force_path(path))
-  assert(is_path(path,[2,3]), "\ninput path is not a 2D or 3D path.")
+  assert(is_path(path,[2,3]), "\nInput path is not a 2D or 3D path.")
+  assert(len(path)==len(deduplicate(path)),"\nInput path contains duplicate points (consider using deduplicate)")
   assert(!closed || !approx(path[0],last(path)), "\nClosed path includes start point at the end.")
   assert((is_region(shape) || is_path(shape,2)) || (transforms && !(closed && method=="incremental")),"\nshape must be a 2d path or region.")
   let(
@@ -2289,7 +2498,7 @@ function path_sweep(shape, path, method="incremental", normal, closed, twist=0, 
                   : method=="incremental" ? "\nNormal with \"incremental\" method must be a 3-vector."
                   : str("Incompatible normal given.  Must be a 3-vector or a list of ",len(path)," 3-vectors"))
   assert(is_undef(normal) || (is_vector(normal) && len(normal)==3) || (is_path(normal) && len(normal)==len(path) && len(normal[0])==3), "\nInvalid normal specified.")
-  assert(is_undef(tangent) || (is_path(tangent) && len(tangent)==len(path) && len(tangent[0])==3), "\nInvalid tangent specified.")
+  assert(is_undef(tangent) || (is_path(tangent) && len(tangent)==len(path)), "\nInvalid tangent specified.")
   assert(scaleOK,str("\nIncompatible or invalid scale",closed?" for closed path":"",": must be ", closed?"":"a scalar, a 2-vector, ",
         "a vector of length ",len(path)," or a ",len(path),"x2 matrix of scales."))
   let(
@@ -2298,7 +2507,7 @@ function path_sweep(shape, path, method="incremental", normal, closed, twist=0, 
             !scale_by_length ? lerpn([1,1],s,len(path))
           : lerp([1,1],s, path_length_fractions(path,false)),
     scale_list = [for(s=scale) scale(s),if (closed) scale(scale[0])],
-    tangents = is_undef(tangent) ? path_tangents(path,uniform=uniform,closed=closed) : [for(t=tangent) unit(t)],
+    tangents = is_undef(tangent) ? path_tangents(path,uniform=uniform,closed=closed) : [for(t=path3d(tangent)) unit(t)],
     normal = is_path(normal) ? [for(n=normal) unit(n)] :
              is_def(normal) ? unit(normal) :
              method =="incremental" && abs(tangents[0].z) > 1/sqrt(2) ? BACK : UP,
@@ -2489,7 +2698,8 @@ function path_sweep(shape, path, method="incremental", normal, closed, twist=0, 
 //   path_sweep2d(circle(r=3.25, $fn=32), select(ellipse,floor(L*.7),ceil(L*.3)),closed=false);
 
 function path_sweep2d(shape, path, closed=false, caps, quality=1, style="min_edge",
-                      anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull") =
+                      _named, anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 6 are accepted)") :
    let(
         caps = is_def(caps) ? caps
              : closed ? false : true,
@@ -2501,7 +2711,7 @@ function path_sweep2d(shape, path, closed=false, caps, quality=1, style="min_edg
    assert(is_path(shape,2), "\nshape must be a 2D path.")
    assert(is_path(path,2), "\npath must be a 2D path.")
    assert(capsOK, "\ncaps must be boolean or a list of two booleans.")
-   assert(!closed || !caps, "\nCannot make closed shape with caps.")
+   assert(!closed || fullcaps==[false,false], "\nCannot make closed shape with caps.")
    let(
         profile = ccw_polygon(shape),
         flip = closed && is_polygon_clockwise(path) ? -1 : 1,
@@ -2523,10 +2733,11 @@ function path_sweep2d(shape, path, closed=false, caps, quality=1, style="min_edg
    reorient(anchor,spin,orient,vnf=vnf,p=vnf,extent=atype=="hull",cp=cp);
 
 
-module path_sweep2d(profile, path, closed=false, caps, quality=1, style="min_edge", convexity=10,
+module path_sweep2d(shape, path, closed=false, caps, quality=1, style="min_edge", _named, convexity=10,
                     anchor="origin", cp="centroid", spin=0, orient=UP, atype="hull")
 {
-   vnf = path_sweep2d(profile, path, closed, caps, quality, style);
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 6 are accepted)");
+   vnf = path_sweep2d(shape=shape, path=path, closed=closed, caps=caps, quality=quality, style=style);
    vnf_polyhedron(vnf,convexity=convexity,anchor=anchor, spin=spin, orient=orient, atype=atype, cp=cp)
         children();
 }
@@ -2666,10 +2877,12 @@ function _ofs_face_edge(face,firstlen,second=false) =
 
 
 function sweep(shape, transforms, closed=false, caps, style="min_edge",
-               anchor="origin", cp="centroid", spin=0, orient=UP, atype="hull",
+               _named, anchor="origin", cp="centroid", spin=0, orient=UP, atype="hull",
                texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, 
                tex_depth=1, tex_extra, tex_skip, _closed_for_normals=false, normals) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 5 are accepted)") :
     assert(is_consistent(transforms, ident(4)), "\nInput transforms must be a list of numeric 4×4 matrices in sweep.")
+    assert(in_list(atype,_ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
     assert(is_path(shape,2) || is_region(shape), "\nInput shape must be a 2d path or a region.")
     let(
         caps = is_list(caps) && select(caps,0,1)==["for","offset_sweep"] ? [caps,caps]
@@ -2688,7 +2901,7 @@ function sweep(shape, transforms, closed=false, caps, style="min_edge",
     assert(len(transforms)>=2, "\ntransformation must be length 2 or more.")
     assert(capsOK, "\ncaps must be boolean, number, an offset_sweep specification, or a list of two of those.")
     assert(!closed || caps==[false,false], "\nCannot make closed shape with caps.")
-    is_region(shape)?
+    let(result = is_region(shape)?
         assert(fancycaps==[false,false], "\nRounded caps are not supported for regions.")
         assert(is_undef(texture), "\nTextures are not supported for regions, only paths.")
         let(
@@ -2697,9 +2910,9 @@ function sweep(shape, transforms, closed=false, caps, style="min_edge",
             vnfs = [
                 for (rgn=regions) each [
                     for (path=rgn)
-                        sweep(path, transforms, closed=closed, caps=false, style=style),
-                    if (flatcaps[0]) vnf_from_region(rgn, transform=transforms[0], reverse=true),
-                    if (flatcaps[1]) vnf_from_region(rgn, transform=last(transforms)),
+                        sweep(shape=path, transforms=transforms, closed=closed, caps=false, style=style),
+                    if (flatcaps[0]) vnf_from_region(rgn, transform=transforms[0], reverse=true, triangulate=true),  // triangulation needed?
+                    if (flatcaps[1]) vnf_from_region(rgn, transform=last(transforms), triangulate=true),
                 ],
             ],
             vnf = vnf_join(vnfs)
@@ -2729,18 +2942,23 @@ function sweep(shape, transforms, closed=false, caps, style="min_edge",
                           )
                           apply(lift_plane(plane),offset_sweep(project_plane(plane, polygon), top=fancycaps[ind], caps=[false,true]))
                     ])
-    ) vnf;
+    ) vnf)
+    reorient(anchor,spin,orient,vnf=result,p=result,extent=atype=="hull",cp=cp);
 
 
-module sweep(shape, transforms, closed=false, caps, style="min_edge", convexity=10,
+module sweep(shape, transforms, closed=false, caps, style="min_edge", _named, convexity=10,
              anchor="origin",cp="centroid",spin=0, orient=UP, atype="hull",
              texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, 
              tex_depth=1, tex_extra, tex_skip, normals)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 5 are accepted)");
     $sweep_transforms=transforms;
     $sweep_shape=shape;
     $sweep_closed=closed;
-    vnf = sweep(shape, transforms, closed, caps, style,
+    $sweep_path=undef;
+    $sweep_scales=undef;
+    $sweep_twist=undef;
+    vnf = sweep(shape=shape, transforms=transforms, closed=closed, caps=caps, style=style,
                 texture=texture, tex_reps=tex_reps, tex_size=tex_size, tex_samples=tex_samples,
                 tex_inset=tex_inset, tex_rot=tex_rot, tex_depth=tex_depth, tex_extra=tex_extra, tex_skip=tex_skip, normals=normals);
     vnf_polyhedron(vnf, convexity=convexity, anchor=anchor, spin=spin, orient=orient, atype=atype, cp=cp)
@@ -2758,8 +2976,8 @@ module sweep(shape, transforms, closed=false, caps, style="min_edge", convexity=
 // Topics: Extrusion, Sweep, Paths
 // See Also: path_sweep()
 // Usage:
-//   path_sweep(...) { sweep_attach(parent, [child], [frac], [idx=], [len=], [spin=], [overlap=], [atype=]) CHILDREN; }
-//   sweep(...) { sweep_attach(parent, [child], [frac], [idx=], [len=], [spin=], [overlap=], [atype=]) CHILDREN; }
+//   path_sweep(...) { sweep_attach(parent, [child], [frac], [idx=], [pathlen=], [spin=], [overlap=], [atype=]) CHILDREN; }
+//   sweep(...) { sweep_attach(parent, [child], [frac], [idx=], [pathlen=], [spin=], [overlap=], [atype=]) CHILDREN; }
 // Description:
 //   Attaches children to the sides of a {{path_sweep()}} or {{sweep()}} object.  You supply a position along the path,
 //   either by path fraction, length, or index.  In the case of `sweep()` objects the path is defined as the path traced out
@@ -2796,7 +3014,7 @@ module sweep(shape, transforms, closed=false, caps, style="min_edge", convexity=
 //   frac = position along the path_sweep path as a fraction of total length
 //   ---
 //   idx = index into the path_sweep path (use instead of frac)
-//   len = absolute length along the path_sweep path (use instead of frac)
+//   pathlen = Distance along the sweep path from its start. Use instead of frac or idx.
 //   spin = spin the child this amount around the anchor axis.  Default: 0
 //   overlap = Amount to lower the shape into the parent.  Default: 0
 //   cp = Centerpoint for determining intersection anchors or centering the shape.  Determintes the base of the anchor vector.  Can be "centroid", "mean", "box" or a 2D point.  Default: "centroid"
@@ -2850,122 +3068,104 @@ module sweep(shape, transforms, closed=false, caps, style="min_edge", convexity=
 //           color_this("red")cuboid([5,5,5]);
 //   }
 
-module sweep_attach(parent, child, frac, idx, pathlen, spin=0, overlap=0, atype="hull", cp="centroid")
+module sweep_attach(parent, child, frac, _named, idx, pathlen, spin=0, overlap=0, atype="hull", cp="centroid")
 {
-   $attach_to=child;
-   req_children($children);
-   dummy =  assert(!is_undef($sweep_transforms), "\nsweep_attach() must be used as a child of sweep() or path_sweep().")
-            assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
-            assert(num_defined([idx,frac,pathlen])==1, "\nMust define exactly one of idx, frac, and pathlen.")
-            assert(is_undef(idx) || is_finite(idx), "\nidx must be a number.")
-            assert(is_undef(frac) || is_finite(frac), "\nfrac must be a number.");
-   parmset = is_def(frac) ? "frac"
-           : is_def(pathlen) ? "pathlen"
-           : "idx";
-   path = !is_undef($sweep_path) ? $sweep_path
-        : [for(T=$sweep_transforms) apply(T,CTR)];
-   seglen = path_segment_lengths(path,closed=$sweep_closed);
-   pathcum = [0, each cumsum(seglen)];
-   totlen = last(pathcum);
-   pathtable = [for(i=idx(pathcum)) [pathcum[i],i]];
-   i = _force_int(is_def(idx) ? idx
-                :let(
-                      pathlen = is_def(pathlen) ? pathlen : frac*totlen
-                  )
-                  lookup(posmod(pathlen,totlen),pathtable)+len($sweep_transforms)*floor(pathlen/totlen) //floor(abs(pathlen)/totlen)*sign(pathlen)
-   );
-   twist = is_undef($sweep_twist) ? ident(4)
-         : let(
-                L = len($sweep_transforms),
-                absturn = floor(abs(i)/L),
-                turns = floor(i/L) //sign(i)*absturn-1
-           )
-           zrot(-turns*$sweep_twist);
-   geom = attach_geom(region=force_region($sweep_shape), two_d=true, extent=atype=="hull", cp=cp);
-   anchor_data = _find_anchor(parent, geom);
-   anchor_pos = point3d(anchor_data[1]);
-   anchor_dir = point3d(anchor_data[2]);
-   length = len($sweep_transforms);
-   nextind = is_int(i) ? i>=length-1 && !$sweep_closed ? assert(i==length-1,str("\n",parmset," is too large for the path.")) undef
-                       : i+1
-          : $sweep_closed ?  posmod(ceil(i),length)
-          : assert(i<length-1,str("\n",parmset," is too large for the path.")) ceil(i);
-   prevind = is_int(i) ? i<=0 && !$sweep_closed ? assert(i==0,str("\n",parmset," must be nonnegative.")) undef
-                       : i-1 
-           : $sweep_closed ? floor(i)
-           : assert(i>0,str("\n",parmset, " must be nonnegative.")) floor(i);
-   uniform = is_undef($sweep_scales) ? false
-           : let( 
-                   slist = [if (is_def(prevind)) select($sweep_scales,prevind),
-                            select($sweep_scales,i),
-                            if (is_def(nextind)) select($sweep_scales,nextind)]
-             )
-             all_equal(slist);
-   if (is_int(i) && uniform){      // Unscaled integer case: just use the profile transformation
-       multmatrix(select($sweep_transforms,i)*twist)
-         translate(anchor_pos)
-         yrot(spin)
-           frame_map(z=point3d(anchor_dir),y=UP) down(overlap) children();
-   }
-   else if (is_int(i) && all_defined([nextind,prevind])) {      // Scaled integer case, must average two adjacent facets
-       frac1 = 0.1*min(seglen[i-1],seglen[i])/seglen[i-1];   // But can't average two facets at ends so exclude that case    
-       frac2 = 0.1*min(seglen[i-1],seglen[i])/seglen[i];       
-       dirsprev = _find_ps_dir(frac1,prevind,i,twist,anchor_pos,anchor_dir); 
-       dirsnext = _find_ps_dir(frac2,i,nextind,twist,anchor_pos,anchor_dir);
-       pos = apply($sweep_transforms[i]*twist, anchor_pos);
-       mixdir = dirsprev[2]+dirsnext[2];   // Normal direction
-       ydir=cross(cross(mixdir, dirsprev[1]+dirsnext[1]),mixdir);  // y direction perpendicular to mixdir
-       translate(pos)
-         rotate(v=mixdir,a=spin)
-         frame_map(y=ydir, z=mixdir)
-           down(overlap)
-           children();
-  }
-  else {                       // Non-integer case or scaled integer at the ends: compute directions from single facet
-    interp = is_undef(prevind)?0
-           : is_undef(nextind)?1
-           : i-floor(i);
-    dirs = _find_ps_dir(interp,first_defined([prevind,i]),first_defined([nextind,i]),twist,anchor_pos,anchor_dir);
-    translate(dirs[0])
-        rotate(v=dirs[2],a=spin)
-        frame_map(y=dirs[1], z=dirs[2])
-        down(overlap) children();
-  }
-}     
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    $attach_to=child;
+    req_children($children);
+    dummy=assert(is_def($sweep_transforms), "\nsweep_attach() must be used as a child of sweep() or path_sweep().")
+          assert(in_list(atype,_ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
+          assert(num_defined([idx,frac,pathlen])==1, "\nMust define exactly one of idx, frac, and pathlen.")
+          assert(is_undef(idx) || is_finite(idx), "\nidx must be a number.")
+          assert(is_undef(frac) || is_finite(frac), "\nfrac must be a number.")
+          assert(is_undef(pathlen) || is_finite(pathlen), "\npathlen must be a number.");
+    closed=default($sweep_closed,false);
+    path=is_def($sweep_path) ? $sweep_path : [for(T=$sweep_transforms) apply(T,CTR)];
+    period=len(path);
+    seglen=path_segment_lengths(path,closed=closed);
+    pathcum=[0,each cumsum(seglen)];
+    totlen=last(pathcum);
+    parmset=is_def(idx) ? "idx" : is_def(frac) ? "frac" : "pathlen";
+    distance=is_def(pathlen) ? pathlen : is_def(frac) ? frac*totlen : undef;
+    check=assert(is_undef(distance) || totlen>0, "\nCannot locate a distance on a zero-length sweep path.")
+          assert(closed || is_undef(distance) || (distance>=0 && distance<=totlen),
+                 str("\n",parmset," must be between zero and the end of the path."));
+    pathtable=[for(k=idx(pathcum)) [pathcum[k],k]];
+    i=_force_int(is_def(idx) ? idx : closed
+        ? lookup(posmod(distance,totlen),pathtable)+period*floor(distance/totlen)
+        : lookup(distance,pathtable));
+    checkindex=assert(closed || (i>=0 && i<=period-1),
+                      str("\n",parmset," is outside the sweep path."));
+    // path_sweep adds a closing transform. It is not an additional path segment.
+    // Use the actual closure rotation, including the automatically corrected twist.
+    cycle_twist=!closed || len($sweep_transforms)!=period+1 ? 0 :
+        let(S=scale(is_def($sweep_scales) ? $sweep_scales[0] : 1),
+            first=$sweep_transforms[0]*matrix_inverse(S),
+            final=last($sweep_transforms)*matrix_inverse(S),
+            turn=rot_inverse(first)*final)
+        atan2(turn[1][0],turn[0][0]);
+    geom=attach_geom(region=force_region($sweep_shape),two_d=true,extent=atype=="hull",cp=cp);
+    anch=_find_anchor(parent,geom);
+    anchor_pos=point3d(anch[1]);
+    anchor_dir=point3d(anch[2]);
+    prevind=is_int(i) ? (!closed && i==0 ? undef : i-1) : floor(i);
+    nextind=is_int(i) ? (!closed && i==period-1 ? undef : i+1) : ceil(i);
+    uniform=is_undef($sweep_scales) ? false :
+        all_equal([if(is_def(prevind)) select($sweep_scales,prevind),
+                   select($sweep_scales,floor(i)),
+                   if(is_def(nextind)) select($sweep_scales,nextind)]);
+    if (is_int(i) && uniform) {
+        multmatrix(_sweep_transform_at(i,period,cycle_twist))
+            translate(anchor_pos)
+            frame_map(z=anchor_dir,y=UP)
+            zrot(spin) down(overlap) children();
+    } else if (is_int(i) && all_defined([prevind,nextind])) {
+        prevlen=select(seglen,i-1);
+        nextlen=select(seglen,i);
+        frac1=1-0.1*min(prevlen,nextlen)/prevlen;
+        frac2=0.1*min(prevlen,nextlen)/nextlen;
+        dirsprev=_find_ps_dir(frac1,prevind,i,anchor_pos,anchor_dir,period,cycle_twist);
+        dirsnext=_find_ps_dir(frac2,i,nextind,anchor_pos,anchor_dir,period,cycle_twist);
+        pos=apply(_sweep_transform_at(i,period,cycle_twist),anchor_pos);
+        normal=dirsprev[2]+dirsnext[2];
+        ydir=cross(cross(normal,dirsprev[1]+dirsnext[1]),normal);
+        translate(pos) rotate(v=normal,a=spin)
+            frame_map(y=ydir,z=normal) down(overlap) children();
+    } else {
+        interp=is_undef(prevind) ? 0 : is_undef(nextind) ? 1 : i-floor(i);
+        dirs=_find_ps_dir(interp,first_defined([prevind,i]),first_defined([nextind,i]),
+                          anchor_pos,anchor_dir,period,cycle_twist);
+        translate(dirs[0]) rotate(v=dirs[2],a=spin)
+            frame_map(y=dirs[1],z=dirs[2]) down(overlap) children();
+    }
+}
 
 function _force_int(x) = approx(round(x),x) ? round(x) : x;
 
-// This function finds the normal to a facet on the path sweep
-// prevind and nextind are the indices into the path, frac is the
-// interpolation value bewteen them.
-// anchor_pos and anchor_dir are the anchor data for the 2d shape
-// Return is [position, ydirection, zdirection], where zdirection
-// is normal to the facet.  Note that frac is needed because
-// of the possibility of twist.  
+/// Integer section lookup, preserving the closure rotation on either side of every seam.
+function _sweep_transform_at(i,period,cycle_twist=0) =
+    let(k=posmod(i,period), turns=floor(i/period), T=$sweep_transforms[k])
+    turns==0 || cycle_twist==0 ? T :
+    let(S=scale(is_def($sweep_scales) ? select($sweep_scales,k) : 1))
+    T * matrix_inverse(S) * zrot(turns*cycle_twist) * S;
 
-function _find_ps_dir(frac,prevind,nextind,twist,anchor_pos,anchor_dir) =
-  let(
-      length = len($sweep_transforms),
-      prevpos = apply(select($sweep_transforms,prevind)*twist,anchor_pos),
-      nextpos = apply(select($sweep_transforms,nextind)*twist,anchor_pos),
-      curpos = lerp(prevpos,nextpos,frac),
-
-      prevposdir = apply(select($sweep_transforms,prevind)*twist,anchor_pos+anchor_dir),
-      nextposdir = apply(select($sweep_transforms,nextind)*twist,anchor_pos+anchor_dir),
-      curposdir = lerp(prevposdir, nextposdir, frac),
-      dir = curposdir-curpos,
-      
-      normal_plane = plane_from_normal(nextpos-prevpos,curpos),
-      other_plane = plane3pt(nextpos, prevpos, curposdir),
-      normal=plane_intersection(normal_plane, other_plane),
-      ndir = unit(normal[1]-normal[0]),
-      flip = sign(ndir*dir)
-  )
-  [curpos, nextpos-prevpos, flip*ndir];
-
-
-
-
+/// Returns [position, sweep direction, surface normal] on a facet between two sections.
+function _find_ps_dir(frac,prevind,nextind,anchor_pos,anchor_dir,period,cycle_twist=0) =
+    let(
+        prevT=_sweep_transform_at(prevind,period,cycle_twist),
+        nextT=_sweep_transform_at(nextind,period,cycle_twist),
+        prevpos=apply(prevT,anchor_pos),
+        nextpos=apply(nextT,anchor_pos),
+        curpos=lerp(prevpos,nextpos,frac),
+        curposdir=lerp(apply(prevT,anchor_pos+anchor_dir),apply(nextT,anchor_pos+anchor_dir),frac),
+        dir=curposdir-curpos,
+        normal_plane=plane_from_normal(nextpos-prevpos,curpos),
+        other_plane=plane3pt(nextpos,prevpos,curposdir),
+        normal=plane_intersection(normal_plane,other_plane),
+        ndir=unit(normal[1]-normal[0]),
+        flip=sign(ndir*dir)
+    )
+    [curpos,nextpos-prevpos,flip*ndir];
 
 
 // Section: Functions for resampling and slicing profile lists
@@ -3181,7 +3381,8 @@ function _smooth(data,len,closed=false,angle=false) =
 //                   beltprofile)
 //          ];
 //   skin(belt,slices=0,closed=true);
-function rot_resample(rotlist,n,twist,scale,smoothlen=1,long=false,turns=0,closed=false,method="length") =
+function rot_resample(rotlist,n,_named, twist,scale,smoothlen=1,long=false,turns=0,closed=false,method="length") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_int(smoothlen) && smoothlen>0 && smoothlen%2==1, "\nsmoothlen must be a positive odd integer.")
     assert(method=="length" || method=="count")
     let(tcount = len(rotlist) + (closed?0:-1))
@@ -3524,7 +3725,7 @@ function associate_vertices(polygons, split, curpoly=0) =
     assert(len(cursplit)+polylen == len(polygons[curpoly+1]),
            str("\nPolygon ", curpoly, " has ", polylen, " vertices.  Next polygon has ", len(polygons[curpoly+1]),
                   " vertices.  Split list has length ", len(cursplit), " but must have length ", len(polygons[curpoly+1])-polylen,"."))
-    assert(len(cursplit) == 0 || max(cursplit)<polylen && min(curpoly)>=0,
+    assert(len(cursplit) == 0 || (all_integer(cursplit) && max(cursplit)<polylen && min(cursplit)>=0),
            str("\nSplit ",cursplit," at polygon ",curpoly," has invalid vertices. Must be in [0:",polylen-1,"]."))
     len(cursplit)==0 ? associate_vertices(polygons,split,curpoly+1) :
     let(
@@ -3755,7 +3956,7 @@ function associate_vertices(polygons, split, curpoly=0) =
 // Topics: Extrusion, Textures
 // See Also: linear_sweep(), rotate_sweep(), cyl(), vnf_vertex_array(), sweep(), path_sweep(), textured_tile()
 // Usage:
-//   tx = texture(tex, [n=], [inset=], [gap=], [roughness=]);
+//   tx = texture(tex, [n=], [border=], [gap=], [roughness=]);
 // Description:
 //   Given a texture name, returns a texture.  Textures can come in two varieties:
 //   - Heightfield textures, which are 2D arrays of scalars.  These are usually faster to render, but can be less precise and prone to triangulation errors.  The table below gives the recommended style for the best triangulation.  If results are still incorrect, switch to the similar VNF tile by adding the "_vnf" suffix.
@@ -3995,7 +4196,8 @@ function _tex_fn_default() = 16;
 
 
 
-function texture(tex, n, border, gap, roughness, inset) =
+function texture(tex, _named, n, border, gap, roughness, inset) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     assert(num_defined([border,inset])<2, "In texture() the 'inset' parameter has been replaced by 'border'.  You cannot give both parameters.")
     let(
         border = is_def(inset)?echo("In texture() the argument 'inset' has been deprecated and will be removed.  Use 'border' instead")
@@ -4040,8 +4242,8 @@ function texture(tex, n, border, gap, roughness, inset) =
                each path3d(square(1)),
             ], [
                 [4,7,3,0], [1,2,6,5],
-                if (gap+border < 1-EPSILON) [4,5,6,7],
-                if (gap > EPSILON) each [[1,9,10,2], [0,3,11,8]],
+                if (gap+border < 1-_EPSILON) [4,5,6,7],
+                if (gap > _EPSILON) each [[1,9,10,2], [0,3,11,8]],
             ]
         ] :
     tex=="wave_ribs"?
@@ -4049,7 +4251,7 @@ function texture(tex, n, border, gap, roughness, inset) =
         let(
             n = max(6,default(n,8))
         ) [[
-            for(a=[0:360/n:360-EPSILON])
+            for(a=[0:360/n:360-_EPSILON])
             (cos(a)+1)/2
         ]] :
     tex=="diamonds"?
@@ -4348,7 +4550,7 @@ function texture(tex, n, border, gap, roughness, inset) =
         ) [
             [
                 each hex,
-                each move([0.5,0.5], p=yscale(sc, p=path3d(ellipse(d=1-2*border, circum=true, spin=-30,$fn=6),1))),
+                each move([0.5,0.5], p=yscale(sc, p=path3d(ellipse(d=1-2*border, circum=true, realign=false, spin=-30,$fn=6),1))),
                 hex[0]-[0,diag*sc,-1],
                 for (ang=[270+60,270-60]) hex[1]+yscale(sc, p=cylindrical_to_xyz(diag,ang,1)),
                 hex[2]-[0,diag*sc,-1],
@@ -4474,7 +4676,7 @@ function _get_texture(texture, tex_rot) =
          tex_rot=!is_bool(tex_rot)? tex_rot
                 : echo("boolean value for tex_rot is deprecated.  Use a numerical angle divisible by 90.") tex_rot?90:0
     )
-    assert(is_num(tex_rot) && posmod(tex_rot,90)==0, "\ntex_rot must be a multiple of 90 degrees.")
+    assert(is_finite(tex_rot) && posmod(tex_rot,90)==0, "\ntex_rot must be a multiple of 90 degrees.")
     let(
         tex = is_string(texture)? texture(texture,$fn=_tex_fn_default()) : texture,
         check_tex = _validate_texture(tex),       
@@ -4497,10 +4699,9 @@ function _textured_linear_sweep(
     anchor=CENTER, spin=0, orient=UP
 ) =
     assert(is_path(region,[2]) || is_region(region))
-    assert(is_undef(samples) || is_int(samples))
-    assert(counts==undef || is_int(counts) || (all_integer(counts) && len(counts)==2), "\ntex_reps must be an integer or list of two integers.")
-    assert(tex_size==undef || is_vector(tex_size,2) || is_finite(tex_size))
-    assert(is_bool(rot) || in_list(rot,[0,90,180,270]))
+    assert(is_undef(samples) || (is_int(samples) && samples>0), "\ntex_samples must be a positive integer.")
+    assert(counts==undef || (is_int(counts) && counts>0) || (is_vector(counts,2) && all_integer(counts) && all_positive(counts)), "\ntex_reps must be a positive integer or a list of two positive integers.")
+    assert(tex_size==undef || (is_finite(tex_size) && tex_size>0) || (is_vector(tex_size,2) && all_positive(tex_size)), "\ntex_size must be positive.")
     assert(is_bool(caps) || is_bool_list(caps,2))
     let(
         counts = is_undef(counts) ? undef : force_list(counts,2),
@@ -4525,8 +4726,7 @@ function _textured_linear_sweep(
         inset = is_num(inset)? inset : inset? 1 : 0,
         twist = default(twist, 0),
         shift = default(shift, [0,0]),
-        scale = scale==undef? [1,1,1] :
-            is_num(scale)? [scale,scale,1] : scale,
+        scale = scale==undef? [1,1,1] : point3d(scale,1),
         samples = !is_vnf(texture)? len(texture[0]) :
             is_num(samples)? samples : 8,
         vnf_tile =
@@ -4546,7 +4746,7 @@ function _textured_linear_sweep(
                   rlen = len(row)
               ) [for (i = [0:1:rlen]) [i/rlen, row[i%rlen]]],
         edge_closed_paths = is_def(edge_paths) ? edge_paths[1] : [],
-        tmat = scale(scale) * zrot(twist) * up(h/2),
+        tmat = scale(scale) * zrot(-twist) * up(h/2),
         texcnt = is_vnf(texture) ? undef
                : [len(texture[0]), len(texture)],
         pre_skew_vnf = vnf_join([
@@ -4555,7 +4755,7 @@ function _textured_linear_sweep(
                     for (path = rgn) let(
                         path = reverse(path),
                         plen = path_length(path, closed=true),
-                        counts = is_def(counts) ? counts : [round(plen/tex_size.x), max(1,round(h/tex_size.y)) ],
+                        counts = is_def(counts) ? counts : [max(1,round(plen/tex_size.x)), max(1,round(h/tex_size.y)) ],
                         bases = resample_path(path, n=counts.x * samples, closed=true),
                         norms = path_normals(bases, closed=true),
                         vnf = is_vnf(texture)
@@ -4574,7 +4774,7 @@ function _textured_linear_sweep(
                                                         mat =
                                                             up((vv-0.5)*h) *
                                                             scale(sc) *
-                                                            zrot(twist*(v+vv)) *
+                                                            zrot(-twist*(v+vv)) *
                                                             zscale(h/counts.y)
                                                     ) apply(mat, pt)
                                             ],
@@ -4589,7 +4789,7 @@ function _textured_linear_sweep(
                                         mat =
                                             up((v)*h) *
                                             scale(sc) *
-                                            zrot(twist*v)
+                                            zrot(-twist*v)
                                     )
                                     apply(mat, row_vnf)
                                 ]
@@ -4611,7 +4811,7 @@ function _textured_linear_sweep(
                                         sc = lerp([1, 1, 1], scale, v),
                                         mat = up((v-0.5)*h) *
                                               scale(sc) *
-                                              zrot(twist*v)
+                                              zrot(-twist*v)
                                     ) apply(mat, tile_rows[(texcnt.y-ti)%texcnt.y])
                                 ]
                             ) vnf_vertex_array(
@@ -4625,7 +4825,7 @@ function _textured_linear_sweep(
                     for (path = rgn) let(
                         path = reverse(path),
                         plen = path_length(path, closed=true),
-                        counts = is_def(counts) ? counts : [round(plen/tex_size.x), max(1,round(h/tex_size.y)) ],
+                        counts = is_def(counts) ? counts : [max(1,round(plen/tex_size.x)), max(1,round(h/tex_size.y)) ],
                         bases = resample_path(path, n=counts.x * samples, closed=true),
                         norms = path_normals(bases, closed=true),
                         nupath = [
@@ -4640,7 +4840,7 @@ function _textured_linear_sweep(
                       let(
                           path = reverse(path),
                           plen = path_length(path, closed=true),
-                          counts = is_def(counts) ? counts : [round(plen/tex_size.x), max(1,round(h/tex_size.y))],
+                          counts = is_def(counts) ? counts : [max(1,round(plen/tex_size.x)), max(1,round(h/tex_size.y))],
                           bases = resample_path(path, n=counts.x * samples, closed=true),
                           norms = path_normals(bases, closed=true),
                           modpaths = [for (j = [0:1:counts.x-1], cpath = edge_closed_paths)
@@ -4750,15 +4950,13 @@ function _textured_revolution(
     inhibit_y_slicing,tex_aspect, pixel_aspect, 
     counts, samples, start=0,tex_extra,
     style="min_edge", atype="intersect",
-    anchor=CENTER, spin=0, orient=UP
+    anchor=CENTER, spin=0, orient=UP, cp="centroid", _return_info=false
 ) =
-    assert(angle>0 && angle<=360)
     assert(is_path(shape,[2]) || is_region(shape))
-    assert(is_undef(samples) || is_int(samples))
+    assert(is_undef(samples) || (is_int(samples) && samples>0), "\ntex_samples must be a positive integer.")
     assert(is_bool(closed))
-    assert(counts==undef || is_int(counts) || (all_integer(counts) && len(counts)==2), "\ntex_reps must be an integer or list of two integers.")
-    assert(tex_size==undef || is_vector(tex_size,2) || is_finite(tex_size))
-    assert(is_bool(rot) || in_list(rot,[0,90,180,270]))
+    assert(counts==undef || (is_int(counts) && counts>0) || (is_vector(counts,2) && all_integer(counts) && all_positive(counts)), "\ntex_reps must be a positive integer or a list of two positive integers.")
+    assert(tex_size==undef || (is_finite(tex_size) && tex_size>0) || (is_vector(tex_size,2) && all_positive(tex_size)), "\ntex_size must be positive.")
     assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".")
     assert(is_undef(tex_extra) || is_finite(tex_extra) || is_vector(tex_extra,2), "\ntex_extra must be a number of 2-vector.")
     assert(num_defined([tex_aspect, pixel_aspect])<=1, "\nCannot give both tex_aspect and pixel_aspect.")
@@ -4772,6 +4970,10 @@ function _textured_revolution(
                       testpoly = [[0,shape[0].y], each shape, [0,last(shape).y]]
                   )
                   [[is_polygon_clockwise(testpoly) ? shape : reverse(shape)]],
+
+
+
+        
         checks = [
             for (rgn=regions, path=rgn)
                 assert(all(path, function(pt) pt.x>=0),"\nAll points in the shape must have non-negative x value."),
@@ -4789,7 +4991,7 @@ function _textured_revolution(
                       : is_def(tex_extra) ? force_list(tex_extra,2)
                       : counts==[1,1] ? [0,0]
                       : [1,1],
-        tex_extra = angle==360 ? [1,tex_extra_try.y] : tex_extra_try,
+        tex_extra = angle==360 && num_defined([tex_aspect,pixel_aspect])==0 ? [1,tex_extra_try.y] : tex_extra_try,
         dummy = assert(is_def(counts) || num_defined([pixel_aspect,tex_aspect])==0, "\nMust specify tex_counts (not tex_size) when using pixel_aspect or tex_aspect.")
                 assert(is_undef(pixel_aspect) || !is_vnf(texture), "\nCannot give pixel_aspect with a VNF texture.")
                 assert(is_undef(samples) || is_vnf(texture), "\nYou gave the tex_samples argument with a heightfield texture, which is not permitted.  Use the n= argument to texture() instead."),
@@ -4812,7 +5014,12 @@ function _textured_revolution(
                      rpath = resample_path(paths[ind], n=counts.y * samples + (closed?0:tex_extra.y), closed=closed),
                      h = path_length(rpath), 
                      r = mean(column(rpath,0)),
-                     width = counts.x/counts.y * (is_def(pixel_aspect) ? (texcnt.x+tex_extra.x-1)/(texcnt.y+tex_extra.y-1) : tex_aspect) * h + (is_def(pixel_aspect)?1:0),
+                     pixel_width = is_def(pixel_aspect) ? texcnt.x*counts.x+tex_extra.x-1 : undef,
+                     pixel_height = is_def(pixel_aspect) ? texcnt.y*counts.y+(closed?0:tex_extra.y)-1 : undef,
+                     aspect_check = assert(is_undef(pixel_aspect) || (is_finite(pixel_aspect) && pixel_aspect>0 && pixel_width>0 && pixel_height>0),
+                                           "\npixel_aspect requires a positive ratio and at least two samples on each axis.")
+                                    assert(is_undef(tex_aspect) || (is_finite(tex_aspect) && tex_aspect>0), "\ntex_aspect must be positive."),
+                     width = (is_def(pixel_aspect) ? pixel_aspect*pixel_width/pixel_height : counts.x/counts.y*tex_aspect) * h,
                      ang = 360 * width / (2*PI*r)
                 )
                 assert(ang<=360, str("\nAngle required for requested tile counts and aspect is ",ang, ", which exceeds 360°."))
@@ -4846,7 +5053,7 @@ function _textured_revolution(
                          assert(taper>=0 && taper<=0.5, str("\ntex_taper must be between 0 and 0.5 but was ",taper,"."))
                          function (x) lookup(x, [[0,0],
                                                  if (taper==0.5) [taper,1]
-                                                 else each [[taper+EPSILON,1],[1-taper-EPSILON,1]],
+                                                 else each [[taper+_EPSILON,1],[1-taper-_EPSILON,1]],
                                                  [1,0]])
                   : is_path(taper,2) ?
                          let(
@@ -5081,12 +5288,12 @@ function _textured_revolution(
                     ) caps_vnf
             ) vnf_join([rgn_wall_vnf, sidecap_vnf, endcaps_vnf])
         ]),
-        skmat = zrot(start) * down(-miny) * skew(sxz=shift.x/h, syz=shift.y/h) * up(-miny),
+        skmat = _rotate_sweep_shear(miny,h,shift) * zrot(start),
         skvnf = apply(skmat, full_vnf),
         geom = atype=="intersect"
-              ? attach_geom(vnf=skvnf, extent=false)
-              : attach_geom(vnf=skvnf, extent=true)
-    ) reorient(anchor,spin,orient, geom=geom, p=skvnf);
+              ? attach_geom(vnf=skvnf, extent=false, cp=cp)
+              : attach_geom(vnf=skvnf, extent=true, cp=cp)
+    ) _return_info ? [skvnf,angle] : reorient(anchor,spin,orient, geom=geom, p=skvnf);
 
 
 
@@ -5097,7 +5304,7 @@ module _textured_revolution(
     style="min_edge", atype="intersect",tex_aspect, pixel_aspect, 
     inhibit_y_slicing=false,tex_extra,
     convexity=10, counts, samples, start=0,
-    anchor=CENTER, spin=0, orient=UP
+    anchor=CENTER, spin=0, orient=UP, cp="centroid"
 ) {
     dummy = assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".");
     vnf = _textured_revolution(
@@ -5106,11 +5313,11 @@ module _textured_revolution(
         taper=taper, closed=closed, style=style,tex_aspect=tex_aspect, pixel_aspect=pixel_aspect, 
         shift=shift, angle=angle,tex_extra=tex_extra,
         samples=samples, counts=counts, start=start, 
-        inhibit_y_slicing=inhibit_y_slicing
+        inhibit_y_slicing=inhibit_y_slicing, anchor="origin"
     );
     geom = atype=="intersect"
-          ? attach_geom(vnf=vnf, extent=false)
-          : attach_geom(vnf=vnf, extent=true);
+          ? attach_geom(vnf=vnf, extent=false, cp=cp)
+          : attach_geom(vnf=vnf, extent=true, cp=cp);
     attachable(anchor,spin,orient, geom=geom) {
         vnf_polyhedron(vnf, convexity=convexity);
         children();
@@ -5120,7 +5327,8 @@ module _textured_revolution(
 
 function _textured_point_array(points, texture, tex_reps, tex_size, tex_samples, tex_inset=false, tex_rot=0, triangulate=false, tex_scaling="default",return_edges=false, 
                 col_wrap=false, tex_depth=1, row_wrap=false, caps, cap1, cap2, reverse=false, style="min_edge", tex_extra, tex_skip, sidecaps,sidecap1,sidecap2,normals) =
-    assert(tex_reps==undef || is_int(tex_reps) || (all_integer(tex_reps) && len(tex_reps)==2), "\ntex_reps must be an integer or list of two integers.")
+    assert(tex_reps==undef || (is_int(tex_reps) && tex_reps>0) || (is_vector(tex_reps,2) && all_integer(tex_reps) && all_positive(tex_reps)), "\ntex_reps must be a positive integer or a list of two positive integers.")
+    assert(is_undef(tex_samples) || (is_int(tex_samples) && tex_samples>0), "\ntex_samples must be a positive integer.")
     assert(tex_size==undef || is_num(tex_size) || is_vector(tex_size,2), "\ntex_size must be a scalar or 2-vector.")
     assert(num_defined([tex_size, tex_reps])==1, "\nMust give exactly one of tex_size and tex_reps.")
     assert(in_list(style,["default","alt","quincunx", "convex","concave", "min_edge","min_area","flip1","flip2"]))
@@ -5240,32 +5448,33 @@ function _textured_point_array(points, texture, tex_reps, tex_size, tex_samples,
                               [for(pt=vnf[0]) trans_pt(x,y,pt)],
                               vnf[1]
                              ],
-                           for(y=[if (cap1) 0, if (cap2) tex_reps.y-1])
-                             let(
+                           for(end=[if (cap1) 0, if (cap2) 1])
+                             let(y=end*(tex_reps.y-1),
                                  cap_paths = [
                                               if (col_wrap && len(yedge_paths[0])>0)
                                                  [for(x=[0:1:tex_reps.x-1], pt=yedge_paths[0][0])
-                                                     trans_pt(x,y,[pt.x,y?0:1,pt.z])],
+                                                     trans_pt(x,y,[pt.x,1-end,pt.z])],
                                               if (!row_wrap)      
                                                 for(closed_path=yedge_paths[1], x=[0:1:tex_reps.x-1])
-                                                   [for(pt = closed_path) trans_pt(x,y,[pt.x,y?0:1,pt.z])]
+                                                   [for(pt = closed_path) trans_pt(x,y,[pt.x,1-end,pt.z])]
                                              ]
                              )
-                             for(path=cap_paths) [path, [count(path,reverse=y==0)]],
+                             for(path=cap_paths) [path, [count(len(path),reverse=end==0)]],
                            if (!col_wrap)
-                             for(x=[if (sidecap1) 0, if (sidecap2) tex_reps.x-1])
-                                let( 
+                             for(end=[if (sidecap1) 0, if (sidecap2) 1])
+                                let(x=end*(tex_reps.x-1), 
                                    cap_paths = [for(closed_path=xedge_paths[1], y=[0:1:tex_reps.y-1])
-                                                   [for(pt = closed_path) trans_pt(x,y,[x?1:0,pt.y,pt.z])]]
+                                                   [for(pt = closed_path) trans_pt(x,y,[end,pt.y,pt.z])]]
                                 )
-                                for(path=cap_paths) [path, [count(path,reverse=x!=0)]]
+                                for(path=cap_paths) [path, [count(len(path),reverse=end!=0)]]
                       ]),
             edgepaths = !return_edges ? undef
                       : [
                           if (!col_wrap)
-                             for(x=[0, tex_reps.x-1])
+                             for(end=[0,1])
+                               let(x=end*(tex_reps.x-1))
                                    [for(y=[0:1:tex_reps.y-1],pt=xedge_paths[0][0])
-                                                   trans_pt(x,y,[x?1:0,pt.y,pt.z])]
+                                                   trans_pt(x,y,[end,pt.y,pt.z])]
                           else each [[],[]],
                                  
                           if (!row_wrap && len(yedge_paths[0])>0)
@@ -5273,7 +5482,7 @@ function _textured_point_array(points, texture, tex_reps, tex_size, tex_samples,
                                if ([cap1,cap2][ind]) []
                                else let(y=[0,tex_reps.y-1][ind])
                                [for(x=[0:1:tex_reps.x-1], pt=yedge_paths[0][0])
-                                                     trans_pt(x,y,[pt.x,y?0:1,pt.z])]
+                                                     trans_pt(x,y,[pt.x,1-ind,pt.z])]
                           else each [[],[]]
                         ],
             revvnf = reverse ? vnf_reverse_faces(fullvnf) : fullvnf

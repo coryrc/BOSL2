@@ -6,10 +6,16 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Math
-// FileSummary: Math on lists, special functions, quantization, random numbers, calculus, root finding
+// FileTitle: Math
+// FileSummary: List arithmetic, special functions, quantization, random numbers, calculus, and root finding.
 //  
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+
+_BOSL2_MATH = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: math.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 // Section: Math Constants
 
@@ -21,23 +27,24 @@
 PHI = (1+sqrt(5))/2;
 
 // Constant: EPSILON
-// Synopsis: A tiny value to compare floating point values.  `1e-9`
+// Synopsis: A tiny value to compare floating point values.  1e-9
 // Topics: Constants, Math
-// See Also: PHI, EPSILON, INF, NAN
-// Description: A really small value useful in comparing floating point numbers.  ie: abs(a-b)<EPSILON  `1e-9`
+// See Also: PHI, INF, NAN
+// Description: A really small value useful in comparing floating point numbers.  ie: abs(a-b)<EPSILON.  This is set to 1e-9, which is larger than machine epsilon, but generally works well in geometric computations.  
 EPSILON = 1e-9;
+_EPSILON = 1e-9;  // This is the private library version
 
 // Constant: INF
 // Synopsis: The floating point value for Infinite.
 // Topics: Constants, Math
-// See Also: PHI, EPSILON, INF, NAN
+// See Also: PHI, EPSILON, NAN
 // Description: The value `inf`, useful for comparisons.
 INF = 1/0;
 
 // Constant: NAN
 // Synopsis: The floating point value for Not a Number.
 // Topics: Constants, Math
-// See Also: PHI, EPSILON, INF, NAN
+// See Also: PHI, EPSILON, INF
 // Description: The value `nan`, useful for comparisons.
 NAN = acos(2);
 
@@ -126,7 +133,7 @@ function lerp(a,b,u) =
 // Arguments:
 //   a = First value or vector.
 //   b = Second value or vector.
-//   n = The number of values to return.
+//   n = Nonnegative integer number of values to return. Zero returns an empty list; one is allowed only with endpoint=false.
 //   endpoint = If true, the last value equals `b`.  If false, the last value is one step less. Default: true
 // Example:
 //   l = lerpn(-4,4,9);        // Returns: [-4,-3,-2,-1,0,1,2,3,4]
@@ -135,10 +142,12 @@ function lerp(a,b,u) =
 //   l = lerpn(0,1,5,false);   // Returns: [0, 0.2, 0.4, 0.6, 0.8]
 function lerpn(a,b,n,endpoint=true) =
     assert(same_shape(a,b), "\nBad or inconsistent inputs to lerpn.")
-    assert(is_int(n))
+    assert(is_int(n) && n>=0, "\nn must be a nonnegative integer.")
     assert(is_bool(endpoint))
-    let( d = n - (endpoint? 1 : 0) )
-    [for (i=[0:1:n-1]) let(u=i/d) (1-u)*a + u*b];
+    assert(n!=1 || !endpoint, "\nAt least two samples are required when endpoint=true.")
+    n==0 ? [] :
+    let(d = n - (endpoint? 1 : 0))
+    [for(i=[0:1:n-1]) let(u=i/d) (1-u)*a + u*b];
 
 
 // Function: bilerp()
@@ -146,7 +155,7 @@ function lerpn(a,b,n,endpoint=true) =
 // Topics: Interpolation, Math
 // See Also: lerp()
 // Usage:
-//   x = bilerp(pts, x, y);
+//   x = bilerp(points, x, y);
 // Description:
 //   Compute bilinear interpolation between four values using two
 //   coordinates that are meant to lie in [0,1].  (If they are outside
@@ -200,13 +209,13 @@ function slerp(v1, v2, u) =
         a = unit(v1),
         b = unit(v2),
         theta = acos(max(-1, min(1, a*b))),
-        err = assert(abs(theta-180)>EPSILON, "\nNo solution when vectors v1 and v2 are 180° apart."),
+        err = assert(abs(theta-180)>_EPSILON, "\nNo solution when vectors v1 and v2 are 180° apart."),
         sin_theta = sin(theta)
-    ) sin_theta < EPSILON ? unit(a+b) // fallback
-    : is_finite(u) ? (sin_theta < EPSILON ? unit(a+b)
-        : (a * sin((1 - u) * theta) + b * sin(u * theta)) / sin_theta)
-    : [for(t=u) sin_theta < EPSILON ? unit(a+b)
-        : (a * sin((1 - t) * theta) + b * sin(t * theta)) / sin_theta];
+    )
+    is_finite(u) ? (sin_theta < _EPSILON ? unit(a+b)
+                                         : (a * sin((1 - u) * theta) + b * sin(u * theta)) / sin_theta)
+  : [for(t=u) sin_theta < _EPSILON ? unit(a+b)
+                                   : (a * sin((1 - t) * theta) + b * sin(t * theta)) / sin_theta];
 
 
 // Function: slerpn()
@@ -221,7 +230,7 @@ function slerp(v1, v2, u) =
 // Arguments:
 //   v1 = First 3D vector, needn't be unit size.
 //   v2 = Second 3D vector, needn't be unit size.
-//   n = The number of values to return.
+//   n = Nonnegative integer number of values to return. Zero returns an empty list; one is allowed only with endpoint=false.
 //   endpoint = If true, the last value is `v2`. If false, the last value is one step less. Default: true
 // Example(3D,VPD=220,VPT=[0,0,0]): Seven points interpolated along a great-circle arc.
 //   radius = 40;
@@ -230,18 +239,21 @@ function slerp(v1, v2, u) =
 //   %sphere(radius);
 function slerpn(v1, v2, n, endpoint=true) =
     assert(is_vector(v1,3) && is_vector(v2,3), "\nv1 and v2 must be 3-vectors.")
-    assert(is_int(n))
+    assert(is_int(n) && n>=0, "\nn must be a nonnegative integer.")
     assert(is_bool(endpoint))
+    assert(n!=1 || !endpoint, "\nAt least two samples are required when endpoint=true.")
+    n==0 ? [] :
+    n==1 ? [unit(v1)] :
     let(
         a = unit(v1),
         b = unit(v2),
         theta = acos(max(-1, min(1, a*b))),
-        err = assert(abs(theta-180)>EPSILON, "\nNo solution when vectors v1 and v2 are 180° apart."),
+        err = assert(abs(theta-180)>_EPSILON, "\nNo solution when vectors v1 and v2 are 180° apart."),
         sin_theta = sin(theta),
         d = n - (endpoint ? 1 : 0)
     ) [
-    for(i=[0:n-1]) let(u=i/d)
-        sin_theta < EPSILON ? unit(a+b) // fallback
+    for(i=[0:1:n-1]) let(u=i/d)
+        sin_theta < _EPSILON ? unit(a+b) // fallback
         : (a * sin((1 - u) * theta) + b * sin(u * theta)) / sin_theta
 ];
 
@@ -379,7 +391,7 @@ function binomial_coefficient(n,k) =
 // Function: gcd()
 // Synopsis: Returns the Greatest Common Divisor/Factor of two integers.
 // Topics: Math
-// See Also: hypot(), sqr(), log2(), factorial(), binomial(), gcd(), lcm()
+// See Also: hypot(), sqr(), log2(), factorial(), binomial(), lcm()
 // Usage:
 //   x = gcd(a,b)
 // Description:
@@ -398,14 +410,14 @@ function _lcm(a,b) =
 
 // Computes lcm for a list of values
 function _lcmlist(a) =
-    len(a)==1 ? a[0] :
+    len(a)==1 ? _lcm(a[0],1) :
     _lcmlist(concat(lcm(a[0],a[1]),list_tail(a,2)));
 
 
 // Function: lcm()
 // Synopsis: Returns the Least Common Multiple of two or more integers.
 // Topics: Math
-// See Also: hypot(), sqr(), log2(), factorial(), binomial(), gcd(), lcm()
+// See Also: hypot(), sqr(), log2(), factorial(), binomial(), gcd()
 // Usage:
 //   div = lcm(a, b);
 //   divs = lcm(list);
@@ -420,26 +432,36 @@ function lcm(a,b=[]) =
         assert(len(arglist)>0, "\nInvalid call to lcm with empty list(s).")
         _lcmlist(arglist);
 
-// Function rational_approx()
+// Function: rational_approx()
+// Synopsis: Returns a bounded-denominator continued-fraction approximation.
+// Topics: Math
 // Usage:
 //   pq = rational_approx(x, maxq);
 // Description:
-//   Finds the best rational approximation p/q to the number x so that q<=maxq.  Returns
-//   the result as `[p,q]`.  If the input is zero, then returns `[0,1]`.  
+//   Returns a `[p,q]` such that `p / q` is approximately equal to `x`, with `1 <= q <= maxq`.
+//   Increasing `maxq` may simply return the same approximation unless you increase it by
+//   a sufficient amount that a better one is available.  
+//   The result is not necessarily the closest fraction among all denominators up to `maxq`.
+//   If the input is zero, returns `[0,1]`.
+// Arguments:
+//   x = Finite number to approximate.
+//   maxq = Positive integer upper bound on the denominator.  
 // Example:
 //   pq1 = rational_approx(PI,10);        // Returns: [22,7]
 //   pq2 = rational_approx(PI,10000);     // Returns: [355, 113]
 //   pq3 = rational_approx(221/323,500);  // Returns: [13,19]
 //   pq4 = rational_approx(0,50);         // Returns: [0,1]
 function rational_approx(x, maxq, cfrac=[], p, q) =
+  assert(is_finite(x), "x must be finite")
+  assert(is_int(maxq) && maxq>=1, "maxq must be a positive integer")
   let(
        next = floor(x),
        fracpart = x-next,
        cfrac = [each cfrac, next],
        pq = _cfrac_to_pq(cfrac)
   )
-    approx(fracpart,0) ? pq 
-  : pq[1]>maxq ? [p,q]
+    pq[1]>maxq ? [p,q]
+  : approx(fracpart,0) ? pq
   : rational_approx(1/fracpart,maxq,cfrac, pq[0], pq[1]);
 
 
@@ -498,7 +520,9 @@ function tanh(x) =
 // Description: Takes a value `x`, and returns the inverse hyperbolic sine of it.
 function asinh(x) =
     assert(is_finite(x), "\nThe input must be a finite number.")
-    ln(x+sqrt(x*x+1));
+    let(a=abs(x))
+    a<1e-4 ? x*(1-x*x/6) :
+    sign(x)*(a>1e8 ? ln(a)+ln(2) : ln(a+sqrt(a*a+1)));
 
 
 // Function: acosh()
@@ -636,8 +660,8 @@ function _floorall(data) =
 //   k = quantup(10.5,3);  // Returns: 12
 //   l = quantup(11,3);    // Returns: 12
 //   m = quantup(12,3);    // Returns: 12
-//   n = quantdn(11,2.5);  // Returns: 12.5
-//   o = quantdn(12,2.5);  // Returns: 12.5
+//   n = quantup(11,2.5);  // Returns: 12.5
+//   o = quantup(12,2.5);  // Returns: 12.5
 //   p = quantup([12,13,13.1,14,14.1,15,16],4);  // Returns: [12,16,16,16,16,16,16]
 //   q = quantup([9,10,10.4,10.5,11,12],3);      // Returns: [9,12,12,12,12,12]
 //   r = quantup([[9,10,10.4],[10.5,11,12]],3);  // Returns: [[9,12,12],[12,12,12]]
@@ -662,7 +686,7 @@ function _ceilall(data) =
 //   Returns the value(s) in `v` limited to the range defined by `minval` and `maxval`.
 //   This operation is also known as "clamping" in other computer languages.
 // Arguments:
-//   m = Value(s) to constrain. Can be a numerical value, a 1D vector, a 2D rectangular matrix, or a list of different-length vectors.
+//   v = Value(s) to constrain. Can be a numerical value, a 1D vector, a 2D rectangular matrix, or a list of different-length vectors.
 //   minval = Minimum value to return. Set to `-INF` to unrestrict the minimum.
 //   maxval = Maximum value to return. Set to `INF` to unrestrict the maximum.
 // Example:
@@ -760,8 +784,10 @@ function mean_angle(angle1,angle2) =
 // Usage:
 //   a = fit_to_range(M, minval, maxval);
 // Description:
-//   Given a vector or list of vectors, scale the values so that they span the full range from `minval` to
+//   Given a vector or list of vectors, scale and offset the values so they span the full range from `minval` to
 //   `maxval`. If `minval>maxval`, then the output is a rescaled mirror image of the input.
+//   A constant target interval maps all values to that constant. Constant input requires a constant
+//   target interval; attempting to expand constant input to a nonconstant interval raises an error.
 // Arguments:
 //   M = vector or list of vectors to scale. A list of vectors needn't be a rectangular matrix; the vectors can have different lengths.
 //   minval = Minimum value of the rescaled data range.
@@ -799,11 +825,13 @@ function fit_to_range(M, minval, maxval) =
     let(
         is_vec = is_vector(M),
         dum = assert(is_vec || (is_list(M) && is_vector(M[0])), "\nParameter M must be a vector or list of vectors."),
-        rowlen = len(is_vec ? M : M[0]),
         v = is_vec ? M : flatten(M),
         a = min(v),
         b = max(v)
-    ) a==b ? M
+    )
+    assert(is_finite(minval) && is_finite(maxval), "\nTarget bounds must be finite.")
+    assert(a!=b || minval==maxval, "\nCannot fit constant data to a nonconstant target interval.")
+    minval==maxval ? (is_vec ? repeat(minval,len(M)) : [for(row=M) repeat(minval,len(row))])
     : is_vec ? add_scalar(add_scalar(M,-a) * ((maxval-minval)/(b-a)), minval)
     : [ for(row=M)
         add_scalar(add_scalar(row, -a) * ((maxval-minval)/(b-a)), + minval)
@@ -843,7 +871,7 @@ function _sum(v,_total,_i=0) = _i>=len(v) ? _total : _sum(v,_total+v[_i], _i+1);
 // Function: mean()
 // Synopsis: Returns the mean value of a list of values.
 // Topics: Math, Statistics
-// See Also: sum(), mean(), median(), product()
+// See Also: sum(), median(), product()
 // Usage:
 //   x = mean(v);
 // Description:
@@ -863,7 +891,7 @@ function mean(v) =
 // Function: median()
 // Synopsis: Returns the median value of a list of values.
 // Topics: Math, Statistics
-// See Also: sum(), mean(), median(), product()
+// See Also: sum(), mean(), product()
 // Usage:
 //   middle = median(v)
 // Description:
@@ -933,17 +961,17 @@ function cumsum(v) =
 // Topics: Math, Statistics
 // See Also: sum(), mean(), median(), product(), cumsum()
 // Usage:
-//   x = product(v);
+//   x = product(list);
 // Description:
 //   Returns the product of all entries in the given list.
 //   If passed a list of vectors of same length, returns a vector of the component-wise products of the input.
 //   If passed a list of square matrices, returns the resulting product matrix.  Matrices are multiplied in the order they appear in the list.
 // Arguments:
-//   v = The list to get the product of.
+//   list = The list to get the product of.
 // Example:
 //   product([2,3,4]);  // returns 24.
 //   product([[1,2,3], [3,4,5], [5,6,7]]);  // returns [15, 48, 105]
-function product(list,right=true) =
+function product(list) =
     list==[] ? [] :
     is_matrix(list) ?
                 [for (a = list[0], 
@@ -1087,13 +1115,13 @@ function sum_of_sines(a, sines) =
 // Arguments:
 //   minval = Minimum integer value to return.
 //   maxval = Maximum integer value to return.
-//   N = Number of random integers to return.
+//   n = Number of random integers to return.
 //   seed = If given, sets the random number seed.
 // Example:
 //   ints = rand_int(0,100,3);
 //   int = rand_int(-10,10,1)[0];
 function rand_int(minval, maxval, n, seed=undef) =
-    assert( is_finite(minval+maxval+n) && (is_undef(seed) || is_finite(seed) ), "\nInput must be finite numbers.")
+    assert( is_vector([minval,maxval,n]) && (is_undef(seed) || is_finite(seed) ), "\nInput must be finite numbers.")
     assert(maxval >= minval, "\nMax value cannot be smaller than minval.")
     let (rvect = is_def(seed) ? rands(minval,maxval+1,n,seed) : rands(minval,maxval+1,n))
     [for(entry = rvect) floor(entry)];
@@ -1110,13 +1138,13 @@ function rand_int(minval, maxval, n, seed=undef) =
 //    The `scale` may be a number, in which case the random data lies in a cube,
 //    or a vector with dimension `dim`, in which case each dimension has its own scale.  
 // Arguments:
-//    n = number of points to generate. Default: 1
-//    dim = dimension of the points. Default: 2
+//    n = Nonnegative integer number of points to generate.
+//    dim = Positive integer dimension of the points.
 //    scale = the scale of the point coordinates. Default: 1
 //    seed = an optional seed for the random generation.
 function random_points(n, dim, scale=1, seed) =
     assert( is_int(n) && n>=0, "\nThe number of points should be a non-negative integer.")
-    assert( is_int(dim) && dim>=1, "\nThe point dimensions should be an integer greater than 1.")
+    assert( is_int(dim) && dim>=1, "\nThe point dimension must be a positive integer.")
     assert( is_finite(scale) || is_vector(scale,dim), "\nThe scale should be a number or a vector with length equal to d.")
     let( 
         rnds =   is_undef(seed) 
@@ -1134,30 +1162,36 @@ function random_points(n, dim, scale=1, seed) =
 // Usage:
 //   arr = gaussian_rands([n],[mean], [cov], [seed]);
 // Description:
-//   Returns a random number or vector with a Gaussian/normal distribution.
+//   Returns a list of samples with a Gaussian/normal distribution. A scalar mean produces
+//   numeric samples; a vector mean produces vectors of the same dimension, including one-dimensional vectors.
 // Arguments:
-//   n = the number of points to return.  Default: 1
+//   n = Nonnegative integer number of samples to return. Default: 1
 //   mean = The average of the random value (a number or vector).  Default: 0
 //   cov = covariance matrix of the random numbers, or variance in the 1D case. Default: 1
 //   seed = If given, sets the random number seed.
 function gaussian_rands(n=1, mean=0, cov=1, seed=undef) =
-    assert(is_num(mean) || is_vector(mean))
+    assert(is_int(n) && n>=0, "\nn must be a nonnegative integer.")
+    assert(is_finite(mean) || is_vector(mean), "\nmean must be a number or vector.")
     let(
-        dim = is_num(mean) ? 1 : len(mean)
+        scalar=is_num(mean),
+        dim=scalar ? 1 : len(mean),
+        variance=is_num(cov) ? cov : cov[0][0]
     )
-    assert((dim==1 && is_num(cov)) || is_matrix(cov,dim,dim),"\nmean and covariance matrix not compatible.")
+    assert((dim==1 && is_finite(cov)) || is_matrix(cov,dim,dim),
+           "\nmean and covariance matrix not compatible.")
     assert(is_undef(seed) || is_finite(seed))
     let(
-         nums = is_undef(seed)? rands(0,1,dim*n*2) : rands(0,1,dim*n*2,seed),
-         rdata = [for (i = count(dim*n,0,2)) sqrt(-2*ln(nums[i]))*cos(360*nums[i+1])]
+        nums=is_undef(seed)? rands(0,1,dim*n*2) : rands(0,1,dim*n*2,seed),
+        rdata=[for(i=count(dim*n,0,2)) sqrt(-2*ln(nums[i]))*cos(360*nums[i+1])]
     )
-    dim==1 ? add_scalar(sqrt(cov)*rdata,mean) :
-    assert(is_matrix_symmetric(cov),"\nSupplied covariance matrix is not symmetric.")
-    let(
-        L = cholesky(cov)
-    )
+    dim==1 ?
+        assert(is_finite(variance) && variance>=0, "\nVariance must be nonnegative.")
+        [for(x=rdata) scalar ? mean+sqrt(variance)*x : [mean[0]+sqrt(variance)*x]] :
+    assert(is_matrix_symmetric(cov), "\nSupplied covariance matrix is not symmetric.")
+    let(L=cholesky(cov))
     assert(is_def(L), "\nSupplied covariance matrix is not positive definite.")
-    move(mean,list_to_matrix(rdata,dim)*transpose(L));
+    let(LT=transpose(L))
+    [for(row=list_to_matrix(rdata,dim)) row*LT+mean];
 
 
 // Function: exponential_rands()
@@ -1209,33 +1243,56 @@ function spherical_random_points(n=1, radius=1, seed) =
 
 
 // Function: random_polygon()
-// Synopsis: Returns the CCW path of a simple random polygon.
+// Synopsis: Returns the clockwise path of a simple random polygon.
 // Topics: Random, Polygon
 // See Also: random_points(), spherical_random_points()
 // Usage:
-//    points = random_polygon([n], [size], [seed]);
+//    points = random_polygon([n], [size], [angle_sep=], [seed=]);
 // Description:
-//   Generate the `n` vertices of a random counter-clockwise simple 2d polygon 
+//   Generate the `n` vertices of a random clockwise star-shaped 2d polygon 
 //   inside a circle centered at the origin with radius `size`.
+//   The polygons have the property that they always contain the origin and a line segment connecting
+//   the origin to a vertex is always contained in the polygon.
+//   .
+//   If size is a vector, then
+//   The polygon's vertices lie inside a ring with inner radius `size[0]` and outer radius `size[1]`.  
+//   The first vertex of the polygon will be the first vertex below the X+ axis.  
+//   .
+//   The angular position of the vertices are randomly chosen.  
+//   The `angle_sep` parameter controls the separation in angle required between vertices.  If you set it
+//   to zero, no separation is required.  If you set it to 1 then the angular separation is maximal,
+//   which means the angles are spread uniformly without any randomness.
 // Arguments:
 //   n = number of vertices of the polygon. Default: 3
-//   size = the [min,max] radius of a circle centered at the origin containing the polygon. A single number specifies the max radius. Default: [0.01,1]
+//   size = the [min,max] radius of a ring centered at the origin containing the polygon's vertices. If you give a single number `s` then that is equivalent to `[s/2,s]`.  Default: [0.5,1]
+//   ---
+//   angle_sep = values in [0,1] specifying minimum angular separation between adjacent points, where 0 means none and 1 is maximal (points are uniform in angle).  Default: 0.2
 //   seed = an optional seed for the random generation.
 // Example(2D): A 17-sided polygon with vertices between radii 10 and 20.
-//   polygon(random_polygon(17, [10,20], 888));
-function random_polygon(n=3,size=1, seed) =
-    assert( is_int(n) && n>2, "\nImproper number of polygon vertices.")
-    assert(all_positive(size) && (is_vector(size,2) || is_num(size)), "\nImproper size.")
+//   polygon(random_polygon(17, [10,20], seed=888));
+// Example(2D): A 17-sided polygon with vertices between radii 0.1 and 20.
+//   polygon(random_polygon(17, [0.1,20], seed=888));
+function random_polygon(n=3,size=1, _named, angle_sep=0.2, seed) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    assert( is_int(n) && n>2, "\nPolygon vertex count must be an integer larger than 2.")
+    assert(all_positive(size) && (is_vector(size,2) || is_num(size)), "\nsize must be a positive value or list of two positive values.")
+    assert(is_finite(angle_sep) && angle_sep>=0 && angle_sep<=1, "\nangle_sep must be a number in [0,1]")
     let(
-        rmin = is_num(size) ? 0.01 : size[0],
+        rmin = is_num(size) ? size/2 : size[0],
         rmax = is_num(size) ? size : size[1],
-        seed = is_undef(seed) ? rands(0,1000,1)[0] : seed,
-        cumm = cumsum(rands(0.1,10,n+1,seed)),
-        angs = 360*cumm/cumm[n-1],
-        rads = rands(rmin,rmax,n,seed+cumm[0])
+        ang_space = (1-angle_sep)*360,
+        // Create random angle list where angles are separated based on ang_sep but all angular differences < 180
+        randang = function(seed)
+                     let (
+                          rand = is_undef(seed) ? rands(0,ang_space,n) : rands(0,ang_space,n,seed=seed),
+                          angs = sort(rand)+lerpn(0,1,n,endpoint=false)*(360-ang_space),
+                          dang = [each deltas(angs),angs[0]-last(angs)+360]
+                     )
+                     max(dang)<180 ? angs : randang(seed=u_add(seed,angs[0])),
+        angs = randang(seed), 
+        rads = is_undef(seed) ? rands(rmin,rmax,n) : rands(rmin,rmax,n,seed+angs[0])
       )
-    [for(i=count(n)) rads[i]*[cos(angs[i]), sin(angs[i])] ];
-
+      [for(i=count(n)) rads[i]*[cos(angs[i]), -sin(angs[i])]];
 
 
 // Section: Calculus
@@ -1276,9 +1333,9 @@ function deriv(data, h=1, closed=false) =
         (data[(i+1)%L]-data[(L+i-1)%L])/2/h
       ]
     : let(
-        first = L<3 ? data[1]-data[0] : 
+        first = L<3 ? 2*(data[1]-data[0]) : 
                 3*(data[1]-data[0]) - (data[2]-data[1]),
-        last = L<3 ? data[L-1]-data[L-2]:
+        last = L<3 ? 2*(data[L-1]-data[L-2]):
                (data[L-3]-data[L-2])-3*(data[L-2]-data[L-1])
          ) 
       [
@@ -1346,7 +1403,7 @@ function deriv2(data, h=1, closed=false) =
             (35*data[0] - 104*data[1] + 114*data[2] - 56*data[3] + 11*data[4])/12, 
         last = 
             L==3? data[L-1] - 2*data[L-2] + data[L-3] :
-            L==4? -2*data[L-1] + 5*data[L-2] - 4*data[L-3] + data[L-4] :
+            L==4? 2*data[L-1] - 5*data[L-2] + 4*data[L-3] - data[L-4] :        
             (35*data[L-1] - 104*data[L-2] + 114*data[L-3] - 56*data[L-4] + 11*data[L-5])/12
     ) [
         first/h/h,
@@ -1469,8 +1526,8 @@ function _c_mul(z1,z2) =
 //   z1 = First complex number, given as a 2D vector [REAL, IMAGINARY]
 //   z2 = Second complex number, given as a 2D vector [REAL, IMAGINARY]
 function c_div(z1,z2) = 
-    assert( is_vector(z1,2) && is_vector(z2), "\nComplex numbers should be represented by 2D vectors.")
-    assert( !approx(z2,0), "\nThe divisor `z2` cannot be zero.") 
+    assert( is_vector(z1,2) && is_vector(z2,2), "\nComplex numbers should be represented by 2D vectors.")
+    assert(z2!=[0,0], "\nThe divisor `z2` cannot be zero.") 
     let(den = z2.x*z2.x + z2.y*z2.y)
     [(z1.x*z2.x + z1.y*z2.y)/den, (z1.y*z2.x - z1.x*z2.y)/den];
 
@@ -1552,7 +1609,10 @@ function c_norm(z) = norm_fro(z);
 //    coefficients are real numbers.  If real is true, then returns only the
 //    real roots.  Otherwise returns a pair of complex values.  This method
 //    may be more reliable than the general root finder at distinguishing
-//    real roots from complex roots.  
+//    real roots from complex roots.  If the input is a linear equation the
+//    function returns a single root, and it returns the empty list when no
+//    appropriate roots exist (such as when all the roots are complex and real=true).
+
 //    Algorithm from: https://people.csail.mit.edu/bkph/articles/Quadratics.pdf
 function quadratic_roots(a,b,c,real=false) =
   real ? [for(root = quadratic_roots(a,b,c,real=false)) if (root.y==0) root.x]
@@ -1561,7 +1621,8 @@ function quadratic_roots(a,b,c,real=false) =
   assert(is_num(a) && is_num(b) && is_num(c))
   assert(a!=0 || b!=0 || c!=0, "\nQuadratic must have a nonzero coefficient.")
   a==0 && b==0 ? [] :     // No solutions
-  a==0 ? [[-c/b,0]] : 
+  a==0 ? [[-c/b,0]] :     // linear case, only one root
+  b==0 && c==0 ? [[0,0],[0,0]] :   // a*x^2=0, zero is a double root
   let(
       descrim = b*b-4*a*c,
       sqrt_des = sqrt(abs(descrim))
@@ -1602,13 +1663,15 @@ function polynomial(p,z,k,total) =
 // Topics: Math
 // See Also: quadratic_roots(), polynomial(), poly_mult(), poly_div(), poly_add(), poly_roots()
 // Usage:
-//   x = polymult(p,q)
-//   x = polymult([p1,p2,p3,...])
+//   x = poly_mult(p,q)
+//   x = poly_mult([p1,p2,p3,...])
 // Description:
 //   Given a list of polynomials represented as real algebraic coefficient lists, with the highest degree coefficient first, 
 //   computes the coefficient list of the product polynomial.  
 function poly_mult(p,q) = 
   is_undef(q) ?
+    assert(is_list(p) && len(p)>0, "\nAt least one polynomial is required.")
+    len(p)==1 ? assert(is_vector(p[0]), "\nInvalid polynomial.") _poly_trim(p[0]) :
     len(p)==2 
         ? poly_mult(p[0],p[1]) 
     : poly_mult(p[0], poly_mult(list_tail(p)))
@@ -1640,7 +1703,7 @@ function poly_div(n,d) =
     : _poly_div(n,d,q=[]);
 
 function _poly_div(n,d,q) =
-    len(n)<len(d) ? [q,_poly_trim(n)] : 
+    len(n)<len(d) ? [_poly_trim(q),_poly_trim(n)] : 
     let(
       t = n[0] / d[0], 
       newq = concat(q,[t]),
@@ -1765,21 +1828,21 @@ function _poly_roots(p, pderiv, s, z, tol, i=0) =
 //   the imaginary part is closed to zero.  By default it uses a computed
 //   error bound from the polynomial solver to decide whether imaginary
 //   parts are zero.  You can specify eps, in which case the test is
-//   z.y/(1+norm(z)) < eps.  Because
+//   abs(z.y)/(1+norm(z)) < eps.  Because
 //   of poor convergence and higher error for repeated roots, such roots may
 //   be missed by the algorithm because error can make their imaginary parts
 //   large enough to appear non-zero.  
 // Arguments:
 //   p = polynomial to solve as coefficient list, highest power term first
-//   eps = used to determine whether imaginary parts of roots are zero
-//   tol = tolerance for the complex polynomial root finder
+//   eps = Relative imaginary-part tolerance. Default: use the root solver's error estimates
+//   tol = Tolerance for the complex polynomial root finder. Default: 1e-14
 
 function real_roots(p,eps=undef,tol=1e-14) =
     assert( is_vector(p), "\nInvalid polynomial.")
     let( p = _poly_trim(p,eps=0) )
     assert( p!=[0], "\nInput polynomial cannot be zero.")
     let( 
-       roots_err = poly_roots(p,error_bound=true),
+       roots_err = poly_roots(p,tol=tol,error_bound=true),
        roots = roots_err[0],
        err = roots_err[1]
     )

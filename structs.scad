@@ -6,14 +6,18 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Data Management
-// FileSummary: Structure/Dictionary Manipulation
+// FileTitle: Structs
+// FileSummary: Store, retrieve, and update values by key.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_STRUCTS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: structs.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 
 // Section: struct operations
 //
-// A struct is a data structure that associates arbitrary keys (of any type) with values (of any type).
+// A struct is a data structure that associates keys with defined values.
 // Structures are implemented as lists of [key, value] pairs.
 //
 // An empty list `[]` is an empty structure and can be used wherever a structure input is required.
@@ -32,8 +36,8 @@
 //   that is also an error.  Note that key order will change when you change a key's value.
 // Arguments:
 //   struct = input structure.
-//   key = key to set or list of key,value pairs to set
-//   value = value to set the key to (when giving a single key and value)
+//   key = Key to set, or a flat alternating list `[key1,value1,key2,value2,...]`.
+//   value = Value to store when giving a single key and value.
 //   ---
 //   grow = Set to true to allow structure to grow, or false for new keys to generate an error.  Default: true
 // Example: Create a struct containing just one key-value pair
@@ -45,8 +49,9 @@
 //   // answer: 42
 //   // 2: two
 //   // quote: What a nice day
-function struct_set(struct, key, value, grow=true) =
-  is_def(value) ? struct_set(struct,[key,value],grow=grow)
+function struct_set(struct, key, value, _named, grow=true) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
+  is_def(value) ? struct_set(struct=struct,key=[key,value],grow=grow)
   :
   assert(is_list(key) && len(key)%2==0, "[key,value] pair list is not a list or has an odd length")
   let(
@@ -89,7 +94,7 @@ function struct_remove(struct, key) =
 // Topics: Data Structures, Dictionaries
 // See Also: struct_set(), struct_remove(), struct_val(), struct_keys(), echo_struct(), is_struct()
 // Usage:
-//   val = struct_val(struct, key, default);
+//   val = struct_val(struct, key, [default]);
 // Description:
 //   Returns the value for the specified key in the structure, or default value if the key is not present
 // Arguments:

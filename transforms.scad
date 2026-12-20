@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////
 // LibFile: transforms.scad
 //   Functions and modules that provide shortcuts for translation,
-//   rotation and mirror operations.  Also provided are skew and frame_map
+//   rotation and mirror operations.  Also provided are skew and frame_map,
 //   which remaps the coordinate axes.  The shortcuts can act on
 //   geometry, like the usual OpenSCAD rotate() and translate(). They
 //   also work as functions that operate on lists of points in various
@@ -16,9 +16,13 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Basic Modeling
-// FileSummary: Shortcuts for translation, rotation, etc.  Can act on geometry, paths, or can return a matrix.
+// FileTitle: Transforms
+// FileSummary: Shortcuts for translation, rotation, scale, mirror and skew; can act on geometry or data, or can return a matrix
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_TRANSFORMS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: transforms.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 // Section: Affine Transformations
 //   OpenSCAD provides various built-in modules to transform geometry by
@@ -54,8 +58,8 @@
 //   transformation to apply to the data.  For example, it could be a rotation or scaling, or combination of both.
 //   The 3x1 column at the top right gives the translation to apply.  The bottom row should be `[0,0,0,1]`.  That
 //   bottom row is only present to enable
-//   the matrices to be multiplied together.  OpenSCAD ignores it and in fact `multmatrix` will
-//   accept a 3x4 matrix, where that row is missing.  In order for a matrix to act on a point you have to
+//   the matrices to be multiplied together.  OpenSCAD ignores it and in fact `multmatrix` 
+//   accepts a 3x4 matrix, where that row is missing.  In order for a matrix to act on a point you have to
 //   augment the point with an extra 1, making it a length 4 vector.  In OpenSCAD you can then compute the
 //   the affine transformed point as `tran_point = M * point`.  However, this syntax hides a complication that
 //   arises if you have a list of points.  A list of points like `[[1,2,3,1],[4,5,6,1],[7,8,9,1]]` has the augmented points
@@ -86,19 +90,16 @@ _NO_ARG = [true,[123232345],false];
 //   pts = move(STRING, p);
 // Usage: Get Translation Matrix
 //   mat = move(v);
-//
 // Description:
-//   Translates position by the given amount.
-//   * Called as a module, moves/translates all children.
-//   * Called as a function with the `p` argument, returns the translated point or list of points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the translated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the translated VNF.
-//   * Called as a function with the `p` argument set to a VNF or a polygon and `v` set to "centroid", "mean" or "box", translates the argument to the centroid, mean, or bounding box center respectively.
-//   * Called as a function without a `p` argument, returns a 4x4 translation matrix for operating on 3D data.  
-//
+//   Translates geometry position or point position by the given vector.
+//   * If called as a module, moves/translates all children.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
+//   .
+//   The functional form of `move()` can also be invoked as `translate()`.  
 // Arguments:
-//   v = An [X,Y,Z] vector to translate by.  For function form with `p` a point list or VNF, can be "centroid", "mean" or "box".  
-//   p = Either a point, or a list of points to be translated when used as a function.
+//   v = A 2D or 3D translation vector.  For function form with `p` a point list or VNF, can be "centroid", "mean" or "box".  Default: [0,0,0]
+//   p = (function only) A point, list of points or VNF to be translated. 
 //
 // Example:
 //   #sphere(d=10);
@@ -125,9 +126,9 @@ _NO_ARG = [true,[123232345],false];
 //   stroke(move([10,20],p=path), closed=true);
 //
 // Example(NORENDER):
-//   pt1 = move([0,20,30], p=[15,23,42]);       // Returns: [15, 43, 72]
-//   pt2 = move([0,3,1], p=[[1,2,3],[4,5,6]]);  // Returns: [[1,5,4], [4,8,7]]
-//   mat2d = move([2,3]);    // Returns: [[1,0,2],[0,1,3],[0,0,1]]
+//   pt1 = move([0,20,30], [15,23,42]);       // Returns: [15, 43, 72]
+//   pt2 = move([0,3,1], [[1,2,3],[4,5,6]]);  // Returns: [[1,5,4], [4,8,7]]
+//   mat = move([2,3]);      // Returns: [[1,0,0,2],[0,1,0,3],[0,0,1,0],[0,0,0,1]]
 //   mat3d = move([2,3,4]);  // Returns: [[1,0,0,2],[0,1,0,3],[0,0,1,4],[0,0,0,1]]
 module move(v=[0,0,0], p) {
     req_children($children);  
@@ -142,8 +143,8 @@ function move(v=[0,0,0], p=_NO_ARG) =
         assert(is_vnf(p) || is_path(p),"String movements only work with point lists and VNFs")
         let(
              center = v=="centroid" ? centroid(p)
-                    : v=="mean" ? mean(p)
-                    : v=="box" ? mean(pointlist_bounds(p))
+                    : v=="mean" ? mean(is_vnf(p) ? p[0] : p)
+                    : v=="box" ? mean(pointlist_bounds(is_vnf(p) ? p[0] : p))
                     : assert(false,str("Unknown string movement ",v))
         )
         move(-center,p=p)
@@ -160,7 +161,7 @@ function translate(v=[0,0,0], p=_NO_ARG) = move(v=v, p=p);
 
 // Function&Module: left()
 //
-// Synopsis: Translates children leftwards (X-).
+// Synopsis: Translates children leftward (X-).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), right(), fwd(), back(), down(), up()
@@ -173,22 +174,23 @@ function translate(v=[0,0,0], p=_NO_ARG) = move(v=v, p=p);
 //   mat = left(x);
 //
 // Description:
-//   If called as a module, moves/translates all children left (in the X- direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF, point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
+//   Moves geometry or data to the left (in the X- direction) by the specified amount.  (If `x` is negative motion is to the right.)
+//   * If called as a module, moves all children left.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
-//   x = Scalar amount to move left.
-//   p = Either a point, or a list of points to be translated when used as a function.
+//   x = Scalar amount to move left.  Default: 0
+//   p = (function only) A point, list of points or VNF to be translated.
 //
 // Example:
 //   #sphere(d=10);
 //   left(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = left(20, p=[23,42]);           // Returns: [3,42]
-//   pt2 = left(20, p=[15,23,42]);        // Returns: [-5,23,42]
-//   pt3 = left(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[-2,2,3], [1,5,6]]
+//   pt1 = left(20, [23,42]);           // Returns: [3,42]
+//   pt2 = left(20, [15,23,42]);        // Returns: [-5,23,42]
+//   pt3 = left(3, [[1,2,3],[4,5,6]]);  // Returns: [[-2,2,3], [1,5,6]]
 //   mat3d = left(4);  // Returns: [[1,0,0,-4],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
 module left(x=0, p) {
     req_children($children);    
@@ -205,7 +207,7 @@ function left(x=0, p=_NO_ARG) =
 // Function&Module: right()
 // Aliases: xmove()
 //
-// Synopsis: Translates children rightwards (X+).
+// Synopsis: Translates children rightward (X+).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), left(), fwd(), back(), down(), up()
@@ -218,22 +220,25 @@ function left(x=0, p=_NO_ARG) =
 //   mat = right(x);
 //
 // Description:
-//   If called as a module, moves/translates all children right (in the X+ direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
-//
+//   Moves geometry or data to the right (in the X+ direction) by the specified amount.  (If `x` is negative motion is to the left.)
+//   * If called as a module, moves all children right.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 tranformation matrix.
+//   . 
+//   You can also call this as `xmove()`.  
 // Arguments:
-//   x = Scalar amount to move right.
-//   p = Either a point, or a list of points to be translated when used as a function.
+//   x = Scalar amount to move right.  Default: 0
+//   p = (function only) A point, list of points or VNF to be translated.
 //
 // Example:
 //   #sphere(d=10);
 //   right(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = right(20, p=[23,42]);           // Returns: [43,42]
-//   pt2 = right(20, p=[15,23,42]);        // Returns: [35,23,42]
-//   pt3 = right(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[4,2,3], [7,5,6]]
+//   pt1 = right(20, [23,42]);           // Returns: [43,42]
+//   pt2 = right(20, [15,23,42]);        // Returns: [35,23,42]
+//   pt3 = right(3, [[1,2,3],[4,5,6]]);  // Returns: [[4,2,3], [7,5,6]]
+//   pt4 = xmove(-2, [1,2,3]);           // Returns: [-1,2,3]
 //   mat3d = right(4);  // Returns: [[1,0,0,4],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
 module right(x=0, p) {
     req_children($children);    
@@ -260,7 +265,7 @@ function xmove(x=0, p=_NO_ARG) =
 
 // Function&Module: fwd()
 //
-// Synopsis: Translates children forwards (Y-).
+// Synopsis: Translates children forward (Y-).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), left(), right(), back(), down(), up()
@@ -273,22 +278,22 @@ function xmove(x=0, p=_NO_ARG) =
 //   mat = fwd(y);
 //
 // Description:
-//   If called as a module, moves/translates all children forward (in the Y- direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF, point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
-//
+//   Moves geometry or data forward (in the Y- direction) by the specified amount.  (If `y` is negative motion is to the back.)
+//   * If called as a module, moves all children forward.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 transformation matrix. 
 // Arguments:
-//   y = Scalar amount to move forward.
-//   p = Either a point, or a list of points to be translated when used as a function.
+//   y = Scalar amount to move forward.  Default: 0
+//   p = (function only) A point, list of points or VNF to be translated.
 //
 // Example:
 //   #sphere(d=10);
 //   fwd(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = fwd(20, p=[23,42]);           // Returns: [23,22]
-//   pt2 = fwd(20, p=[15,23,42]);        // Returns: [15,3,42]
-//   pt3 = fwd(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[1,-1,3], [4,2,6]]
+//   pt1 = fwd(20, [23,42]);           // Returns: [23,22]
+//   pt2 = fwd(20, [15,23,42]);        // Returns: [15,3,42]
+//   pt3 = fwd(3, [[1,2,3],[4,5,6]]);  // Returns: [[1,-1,3], [4,2,6]]
 //   mat3d = fwd(4);  // Returns: [[1,0,0,0],[0,1,0,-4],[0,0,1,0],[0,0,0,1]]
 module fwd(y=0, p) {
     req_children($children);    
@@ -305,7 +310,7 @@ function fwd(y=0, p=_NO_ARG) =
 // Function&Module: back()
 // Aliases: ymove()
 //
-// Synopsis: Translates children backwards (Y+).
+// Synopsis: Translates children backward (Y+).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), left(), right(), fwd(), down(), up()
@@ -318,22 +323,25 @@ function fwd(y=0, p=_NO_ARG) =
 //   mat = back(y);
 //
 // Description:
-//   If called as a module, moves/translates all children back (in the Y+ direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF, point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
-//
+//   Moves geometry or data backward (in the Y+ direction) by the specified amount.  (If `y` is negative motion is forward.)
+//   * If called as a module, moves all children backward.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 transformation matrix.
+//   .
+//   You can also call this as `ymove()`.  
 // Arguments:
-//   y = Scalar amount to move back.
-//   p = Either a point, or a list of points to be translated when used as a function.
+//   y = Scalar amount to move back.  Default: 0
+//   p = (function only) A point, list of points or VNF to be translated.
 //
 // Example:
 //   #sphere(d=10);
 //   back(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = back(20, p=[23,42]);           // Returns: [23,62]
-//   pt2 = back(20, p=[15,23,42]);        // Returns: [15,43,42]
-//   pt3 = back(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[1,5,3], [4,8,6]]
+//   pt1 = back(20, [23,42]);           // Returns: [23,62]
+//   pt2 = back(20, [15,23,42]);        // Returns: [15,43,42]
+//   pt3 = back(3, [[1,2,3],[4,5,6]]);  // Returns: [[1,5,3], [4,8,6]]
+//   pt4 = ymove(4, [2,2,2]);             // Returns: [2,6,2]
 //   mat3d = back(4);  // Returns: [[1,0,0,0],[0,1,0,4],[0,0,1,0],[0,0,0,1]]
 module back(y=0, p) {
     req_children($children);    
@@ -360,7 +368,7 @@ function ymove(y=0,p=_NO_ARG) =
 
 // Function&Module: down()
 //
-// Synopsis: Translates children downwards (Z-).
+// Synopsis: Translates children downward (Z-).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), left(), right(), fwd(), back(), up()
@@ -373,12 +381,13 @@ function ymove(y=0,p=_NO_ARG) =
 //   mat = down(z);
 //
 // Description:
-//   If called as a module, moves/translates all children down (in the Z- direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF, point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
+//   Moves geometry or data down (in the Z- direction) by the specified amount.  (If `z` is negative motion is upward.)
+//   * If called as a module, moves all children down.
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
-//   z = Scalar amount to move down.
+//   z = Scalar amount to move down.  Default: 0
 //   p = Either a point, or a list of points to be translated when used as a function.
 //
 // Example:
@@ -386,8 +395,8 @@ function ymove(y=0,p=_NO_ARG) =
 //   down(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = down(20, p=[15,23,42]);        // Returns: [15,23,22]
-//   pt2 = down(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[1,2,0], [4,5,3]]
+//   pt1 = down(20, [15,23,42]);        // Returns: [15,23,22]
+//   pt2 = down(3, [[1,2,3],[4,5,6]]);  // Returns: [[1,2,0], [4,5,3]]
 //   mat3d = down(4);  // Returns: [[1,0,0,0],[0,1,0,0],[0,0,1,-4],[0,0,0,1]]
 module down(z=0, p) {
     req_children($children);    
@@ -403,7 +412,7 @@ function down(z=0, p=_NO_ARG) =
 // Function&Module: up()
 // Aliases: zmove()
 //
-// Synopsis: Translates children upwards (Z+).
+// Synopsis: Translates children upward (Z+).
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Translation
 // See Also: move(), left(), right(), fwd(), back(), down()
@@ -416,12 +425,14 @@ function down(z=0, p=_NO_ARG) =
 //   mat = up(z);
 //
 // Description:
-//   If called as a module, moves/translates all children up (in the Z+ direction) by the given amount.
-//   If called as a function with the `p` argument, returns the translated VNF, point or list of points.
-//   If called as a function without the `p` argument, returns an affine3d translation matrix.
-//
+//   Moves geometry or data up (in the Z+ direction) by the specified amount.  (If `z` is negative motion is downward.)
+//   * If called as a module, moves all children up
+//   * If called as a function with the `p` argument, returns the translated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without the `p` argument, returns a 4x4 transformation matrix.
+//   .
+//   You can also call this as `zmove()`.  
 // Arguments:
-//   z = Scalar amount to move up.
+//   z = Scalar amount to move up.  Default: 0
 //   p = Either a point, or a list of points to be translated when used as a function.
 //
 // Example:
@@ -429,8 +440,9 @@ function down(z=0, p=_NO_ARG) =
 //   up(20) sphere(d=10);
 //
 // Example(NORENDER):
-//   pt1 = up(20, p=[15,23,42]);        // Returns: [15,23,62]
-//   pt2 = up(3, p=[[1,2,3],[4,5,6]]);  // Returns: [[1,2,6], [4,5,9]]
+//   pt1 = up(20, [15,23,42]);        // Returns: [15,23,62]
+//   pt2 = up(3, [[1,2,3],[4,5,6]]);  // Returns: [[1,2,6], [4,5,9]]
+//   p53 = zmove(-2, [3,3,3]);        // Returns: [3,3,1]
 //   mat3d = up(4);  // Returns: [[1,0,0,0],[0,1,0,0],[0,0,1,4],[0,0,0,1]]
 module up(z=0, p) {
     req_children($children);      
@@ -485,34 +497,34 @@ function zmove(z=0, p=_NO_ARG) =
 //   M = rot(from=, to=, [a=], [reverse=]);
 //
 // Description:
-//   This is a shorthand version of the built-in `rotate()`, and operates similarly, with a few additional capabilities.
+//   This is an expanded version of the built-in `rotate()` that behaves identically to the built-in with the same arguments,
+//   but offers additional capabilities.  
 //   You can specify the rotation to perform in one of several ways:
 //   * `rot(30)` or `rot(a=30)` rotates 30 degrees around the Z axis.
 //   * `rot([20,30,40])` or `rot(a=[20,30,40])` rotates 20 degrees around the X axis, then 30 degrees around the Y axis, then 40 degrees around the Z axis.
-//   * `rot(30, [1,1,0])` or `rot(a=30, v=[1,1,0])` rotates 30 degrees around the axis vector `[1,1,0]`.
-//   * `rot(from=[0,0,1], to=[1,0,0])` rotates the `from` vector to line up with the `to` vector, in this case the top to the right and hence equivalent to `rot(a=90,v=[0,1,0]`.
+//   * `rot(30, [1,1,0])` or `rot(a=30, v=[1,1,0])` rotates 30 degrees around the axis vector `[1,1,0]` (in the right-hand direction).  
+//   * `rot(from=[0,0,1], to=[1,0,0])` rotates the `from` vector to line up with the `to` vector, in this case the top to the right and hence equivalent to `rot(a=90,v=[0,1,0]`.  The axis of rotation is perpendicular to the two given vectors.  
 //   * `rot(from=[0,1,1], to=[1,1,0], a=45)` rotates 45 degrees around the `from` vector ([0,1,1]) and then rotates the `from` vector to align with the `to` vector.  Equivalent to `rot(from=[0,1,1],to=[1,1,0]) rot(a=45,v=[0,1,1])`.  You can also regard `a` as as post-rotation around the `to` vector.  For this form, `a` must be a scalar.
-//   * If the `cp` centerpoint argument is given, then rotations are performed around that centerpoint.  So `rot(args...,cp=[1,2,3])` is equivalent to `move(-[1,2,3])rot(args...)move([1,2,3])`.
-//   * If the `reverse` argument is true, then the rotations performed will be exactly reversed.
+//   * If the `cp` centerpoint argument is given, then rotations are performed around that centerpoint.  So `rot(args...,cp=[1,2,3])` is equivalent to `move([1,2,3])rot(args...)move(-[1,2,3])`.
+//   * If the `reverse` argument is true, then the rotations performed is exactly reversed.
 //   .
 //   The behavior and return value varies depending on how `rot()` is called:
-//   * Called as a module, rotates all children.
-//   * Called as a function with a `p` argument containing a point, returns the rotated point.
-//   * Called as a function with a `p` argument containing a list of points, returns the list of rotated points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the rotated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the rotated VNF.
-//   * Called as a function without a `p` argument, returns the affine3d rotational matrix.
-//   Note that unlike almost all the other transformations, the `p` argument must be given as a named argument.
+//   * If called as a module, rotates all children.
+//   * If called as a function with the `p=` argument, returns the rotated version of that `p=` argument.  The `p=` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns the 4x4 rotation matrix.
+//   .
+//   This function (and sometimes {{frame_map()}} are the only two transformations that require
+//   that the `p=` argument be given as a named argument rather than a positional argument.  
 //
 // Arguments:
 //   a = Scalar angle or vector of XYZ rotation angles to rotate by, in degrees.  If you use the `from` and `to` arguments then `a` must be a scalar.  Default: `0`
 //   v = vector for the axis of rotation.  Default: [0,0,1] or UP
 //   ---
-//   cp = centerpoint to rotate around. Default: [0,0,0]
 //   from = Starting vector for vector-based rotations.
 //   to = Target vector for vector-based rotations.
+//   cp = centerpoint to rotate around. Default: [0,0,0]
 //   reverse = If true, exactly reverses the rotation, including axis rotation ordering.  Default: false
-//   p = If called as a function, this contains data to rotate: a point, list of points, bezier patch or VNF.
+//   p = (function only) A point, list of points, Bezier patch or VNF to be rotated. 
 //
 // Example:
 //   #cube([2,4,9]);
@@ -530,14 +542,16 @@ function zmove(z=0, p=_NO_ARG) =
 //   path = square([50,30], center=true);
 //   #stroke(path, closed=true);
 //   stroke(rot(30,p=path), closed=true);
-module rot(a=0, v, cp, from, to, reverse=false)
+module rot(a=0, v, _named, cp, from, to, reverse=false)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     req_children($children);        
     m = rot(a=a, v=v, cp=cp, from=from, to=to, reverse=reverse);
     multmatrix(m) children();
 }
 
-function rot(a=0, v, cp, from, to, reverse=false, p=_NO_ARG) =
+function rot(a=0, v, _named, cp, from, to, reverse=false, p=_NO_ARG) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_undef(from)==is_undef(to), "from and to must be specified together.")
     assert(is_undef(from) || is_vector(from, zero=false), "'from' must be a non-zero vector.")
     assert(is_undef(to) || is_vector(to, zero=false), "'to' must be a non-zero vector.")
@@ -582,25 +596,23 @@ function rot(a=0, v, cp, from, to, reverse=false, p=_NO_ARG) =
 //   mat = xrot(a, [cp=]);
 //
 // Description:
-//   Rotates around the X axis by the given number of degrees.  If `cp` is given, rotations are performed around that centerpoint.
-//   * Called as a module, rotates all children.
-//   * Called as a function with a `p` argument containing a point, returns the rotated point.
-//   * Called as a function with a `p` argument containing a list of points, returns the list of rotated points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the rotated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the rotated VNF.
-//   * Called as a function without a `p` argument, returns the affine3d rotational matrix.
+//   Rotates around the X+ axis by the given number of degrees.  If `cp` is given, rotate around that center point.
+//   * If called as a module, rotates all children.
+//   * If called as a function with the `p` argument, returns the rotated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns the 4x4 rotation matrix.
 //
 // Arguments:
-//   a = angle to rotate by in degrees.
-//   p = If called as a function, this contains data to rotate: a point, list of points, bezier patch or VNF.
+//   a = Rotation angle in degrees.  Default: 0
+//   p = (function only) A point, list of points, Bezier patch or VNF to be rotated. 
 //   ---
-//   cp = centerpoint to rotate around. Default: [0,0,0]
+//   cp = center point to rotate around. Default: [0,0,0]
 //
 // Example:
 //   #cylinder(h=50, r=10, center=true);
 //   xrot(90) cylinder(h=50, r=10, center=true);
-module xrot(a=0, p, cp)
+module xrot(a=0, p, _named, cp)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);          
     assert(is_undef(p), "Module form `xrot()` does not accept p= argument.");
     if (a==0) {
@@ -612,7 +624,9 @@ module xrot(a=0, p, cp)
     }
 }
 
-function xrot(a=0, p=_NO_ARG, cp) = rot([a,0,0], cp=cp, p=p);
+function xrot(a=0, p=_NO_ARG, _named, cp) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    rot([a,0,0], cp=cp, p=p);
 
 
 // Function&Module: yrot()
@@ -630,25 +644,23 @@ function xrot(a=0, p=_NO_ARG, cp) = rot([a,0,0], cp=cp, p=p);
 //   mat = yrot(a, [cp=]);
 //
 // Description:
-//   Rotates around the Y axis by the given number of degrees.  If `cp` is given, rotations are performed around that centerpoint.
-//   * Called as a module, rotates all children.
-//   * Called as a function with a `p` argument containing a point, returns the rotated point.
-//   * Called as a function with a `p` argument containing a list of points, returns the list of rotated points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the rotated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the rotated VNF.
-//   * Called as a function without a `p` argument, returns the affine3d rotational matrix.
+//   Rotates around the Y+ axis by the given number of degrees.  If `cp` is given, rotate around that center point. 
+//   * If called as a module, rotates all children.
+//   * If called as a function with the `p` argument, returns the rotated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns the 4x4 rotation matrix.
 //
 // Arguments:
-//   a = angle to rotate by in degrees.
-//   p = If called as a function, this contains data to rotate: a point, list of points, bezier patch or VNF.
+//   a = Rotation angle in degrees.  Default: 0
+//   p = (function only) A point, list of points, Bezier patch or VNF to be rotated. 
 //   ---
-//   cp = centerpoint to rotate around. Default: [0,0,0]
+//   cp = center point to rotate around. Default: [0,0,0]
 //
 // Example:
 //   #cylinder(h=50, r=10, center=true);
 //   yrot(90) cylinder(h=50, r=10, center=true);
-module yrot(a=0, p, cp)
+module yrot(a=0, p, _named, cp)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);  
     assert(is_undef(p), "Module form `yrot()` does not accept p= argument.");
     if (a==0) {
@@ -660,7 +672,9 @@ module yrot(a=0, p, cp)
     }
 }
 
-function yrot(a=0, p=_NO_ARG, cp) = rot([0,a,0], cp=cp, p=p);
+function yrot(a=0, p=_NO_ARG, _named, cp) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    rot([0,a,0], cp=cp, p=p);
 
 
 // Function&Module: zrot()
@@ -678,25 +692,23 @@ function yrot(a=0, p=_NO_ARG, cp) = rot([0,a,0], cp=cp, p=p);
 //   mat = zrot(a, [cp=]);
 //
 // Description:
-//   Rotates around the Z axis by the given number of degrees.  If `cp` is given, rotations are performed around that centerpoint.
-//   * Called as a module, rotates all children.
-//   * Called as a function with a `p` argument containing a point, returns the rotated point.
-//   * Called as a function with a `p` argument containing a list of points, returns the list of rotated points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the rotated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the rotated VNF.
-//   * Called as a function without a `p` argument, returns the affine3d rotational matrix.
+//   Rotates around the Z+ axis by the given number of degrees.  If `cp` is given, rotate around that center point.
+//   * If called as a module, rotates all children.
+//   * If called as a function with the `p` argument, returns the rotated version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns the 4x4 rotation matrix.
 //
 // Arguments:
-//   a = angle to rotate by in degrees.
-//   p = If called as a function, this contains data to rotate: a point, list of points, bezier patch or VNF.
+//   a = Rotation angle in degrees.  Default: 0
+//   p = (function only) A point, list of points, Bezier patch or VNF to be rotated. 
 //   ---
 //   cp = centerpoint to rotate around. Default: [0,0,0]
 //
 // Example:
 //   #cube(size=[60,20,40], center=true);
 //   zrot(90) cube(size=[60,20,40], center=true);
-module zrot(a=0, p, cp)
+module zrot(a=0, p, _named, cp)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);    
     assert(is_undef(p), "Module form `zrot()` does not accept p= argument.");
     if (a==0) {
@@ -708,43 +720,41 @@ module zrot(a=0, p, cp)
     }
 }
 
-function zrot(a=0, p=_NO_ARG, cp) = rot(a, cp=cp, p=p);
+function zrot(a=0, p=_NO_ARG, _named, cp) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    rot(a, cp=cp, p=p);
 
 
 // Function&Module: tilt()
 //
-// Synopsis: Tilts children towards a direction
+// Synopsis: Tilts children toward a direction
 // SynTags: Trans, Path, VNF, Mat
 // Topics: Affine, Matrices, Transforms, Rotation
 // See Also: rot(), xrot(), yrot(), zrot()
 //
 // Usage: As a Module
-//   tilt(to=, [reverse=], [cp=]) CHILDREN;
+//   tilt(to, [reverse=], [cp=]) CHILDREN;
 // Usage: As a Function to transform data in `p`
-//   pts = tilt(to=, p=, [reverse=], [cp=]);
+//   pts = tilt(to, p, [reverse=], [cp=]);
 // Usage: As a Function to return a transform matrix
-//   M = tilt(to=, [reverse=], [cp=]);
+//   M = tilt(to, [reverse=], [cp=]);
 //
 // Description:
-//   This is shorthand for `rot(from=UP,to=x)` and operates similarly.  It tilts that which is pointing UP until it is pointing at the given direction vector.
+//   This is shorthand for `rot(from=UP,to=to)` and operates similarly.  It tilts things that point UP until they point in the direction of the given `to` vector.
 //   * If the `cp` centerpoint argument is given, then the tilt/rotation is performed around that centerpoint.  So `tilt(...,cp=[1,2,3])` is equivalent to `move([1,2,3]) tilt(...) move([-1,-2,-3])`.
-//   * If the `reverse` argument is true, then the tilt/rotation performed will be exactly reversed.
+//   * If the `reverse` argument is true, then the tilt/rotation is reversed. 
 //   .
 //   The behavior and return value varies depending on how `tilt()` is called:
-//   * Called as a module, tilts all children.
-//   * Called as a function with a `p` argument containing a point, returns the tilted/rotated point.
-//   * Called as a function with a `p` argument containing a list of points, returns the list of tilted/rotated points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the tilted/rotated patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the tilted/rotated VNF.
-//   * Called as a function without a `p` argument, returns the affine3d rotational matrix.
-//   Note that unlike almost all the other transformations, the `p` argument must be given as a named argument.
+//   * If called as a module, tilts all children.
+//   * If called as a function with the `p` argument, returns the tilted version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
 //
 // Arguments:
 //   to = Target vector for vector-based rotations.
+//   p = (function only) A point, list of points, Bezier patch or VNF to be rotated. 
 //   ---
 //   cp = centerpoint to tilt/rotate around. Default: [0,0,0]
-//   reverse = If true, exactly reverses the rotation.  Default: false
-//   p = If called as a function, this contains data to rotate: a point, list of points, bezier patch or a VNF.
+//   reverse = If true, reverses the rotation.  Default: false
 //
 // Example:
 //   #cube([2,4,9]);
@@ -753,16 +763,19 @@ function zrot(a=0, p=_NO_ARG, cp) = rot(a, cp=cp, p=p);
 // Example(2D):
 //   path = square([50,30], center=true);
 //   #stroke(path, closed=true);
-//   stroke(tilt(RIGHT+FWD,p=path3d(path)), closed=true);
-module tilt(to, cp, reverse=false)
+//   stroke(tilt(RIGHT+FWD,path3d(path)), closed=true);
+module tilt(to, p, _named, cp, reverse=false)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
+    assert(is_undef(p), "Module form `tilt()` does not accept p= argument.");
     req_children($children);
     m = rot(from=UP, to=to, cp=cp, reverse=reverse);
     multmatrix(m) children();
 }
 
 
-function tilt(to, cp, reverse=false, p=_NO_ARG) =
+function tilt(to, p=_NO_ARG, _named, cp, reverse=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_vector(to, zero=false), "'to' must be a non-zero vector.")
     assert(is_undef(cp) || is_vector(cp), "'cp' must be a vector.")
     assert(is_bool(reverse))
@@ -783,49 +796,60 @@ function tilt(to, cp, reverse=false, p=_NO_ARG) =
 // Topics: Affine, Matrices, Transforms, Scaling
 // See Also: xscale(), yscale(), zscale()
 //
-// Usage: As Module
+// Usage: As Module (native OpenSCAD)
 //   scale(SCALAR) CHILDREN;
 //   scale([X,Y,Z]) CHILDREN;
+// Usage: As module with center point (BOSL2 extension)
+//   scale(v, cp=) CHILDREN;
+// Usage: As module with with scaling direction vector (BOSL2 extension)
+//   scale(v, dir=, [cp=]) CHILDREN;
 // Usage: Scale Points
-//   pts = scale(v, p, [cp=]);
+//   pts = scale(v, p, [cp=], [dir=]);
 // Usage: Get Scaling Matrix
-//   mat = scale(v, [cp=]);
+//   mat = scale(v, [cp=], [dir=]);
 //
 // Description:
-//   Scales by the [X,Y,Z] scaling factors given in `v`.  If `v` is given as a scalar number, all axes are scaled uniformly by that amount.
-//   * Called as the built-in module, scales all children.
-//   * Called as a function with a point in the `p` argument, returns the scaled point.
-//   * Called as a function with a list of points in the `p` argument, returns the list of scaled points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the scaled patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the scaled VNF.
-//   * Called as a function without a `p` argument, and a 2D list of scaling factors in `v`, returns an affine2d scaling matrix.
-//   * Called as a function without a `p` argument, and a 3D list of scaling factors in `v`, returns an affine3d scaling matrix.
+//   Scales by the [X,Y,Z] scaling factors given in `v`.  If `v` is given as a scalar number, all axes are scaled uniformly by that amount.  
+//   If `v` has fewer than three dimensions, it is padded with 1 values, so scaling by [4] is the same as [4,1,1].  If you give `cp` a 
+//   vector value then the scaling is done relative to that specified center point.  If you give the vector `dir` then the scale factor, `v`, must
+//   be a scalar and the scaling occurs along the direction of `dir`.  (The sign and magnitude of `dir` don't matter.)
+//   * If called as the built-in module, scales all children.
+//   * If called as a function with the `p` argument, returns the scaled version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
 //   v = Either a numeric uniform scaling factor, or a list of [X,Y,Z] scaling factors.  Default: 1
-//   p = If called as a function, the point or list of points to scale.
+//   p = (function only) A point, list of points, Bezier patch or VNF to scale.
 //   ---
 //   cp = If given, centers the scaling on the point `cp`.
+//   dir = If given as a vector, scale along the direction of that vector.
 //
 // Example(NORENDER):
-//   pt1 = scale(3, p=[3,1,4]);        // Returns: [9,3,12]
-//   pt2 = scale([2,3,4], p=[3,1,4]);  // Returns: [6,3,16]
-//   pt3 = scale([2,3,4], p=[[1,2,3],[4,5,6]]);  // Returns: [[2,6,12], [8,15,24]]
-//   mat2d = scale([2,3]);    // Returns: [[2,0,0],[0,3,0],[0,0,1]]
-//   mat3d = scale([2,3,4]);  // Returns: [[2,0,0,0],[0,3,0,0],[0,0,4,0],[0,0,0,1]]
+//   pt1 = scale(3, [3,1,4]);        // Returns: [9,3,12]
+//   pt2 = scale([2,3,4], [3,1,4]);  // Returns: [6,3,16]
+//   pt3 = scale([2,3,4], [[1,2,3],[4,5,6]]);  // Returns: [[2,6,12], [8,15,24]]
+//   mat2d = scale([2,3]);      // Returns: [[2,0,0,0],[0,3,0,0],[0,0,1,0],[0,0,0,1]]
+//   mat3d = scale([2,3,4]);    // Returns: [[2,0,0,0],[0,3,0,0],[0,0,4,0],[0,0,0,1]]
 //
 // Example(2D):
 //   path = circle(d=50,$fn=12);
 //   #stroke(path,closed=true);
-//   stroke(scale([1.5,3],p=path),closed=true);
-function scale(v=1, p=_NO_ARG, cp=[0,0,0]) =
+//   stroke(scale([1.5,3],path),closed=true);
+function scale(v=1, p=_NO_ARG, _named, cp=[0,0,0],dir) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_num(v) || is_vector(v),"Invalid scale")
     assert(p==_NO_ARG || is_list(p),"Invalid point list")
+    assert(is_undef(dir) || is_vector(dir),"Invalid dir vector")
     assert(is_vector(cp))
     let(
-        v = is_num(v)? [v,v,v] : v,
-        m = cp==[0,0,0]
-          ? affine3d_scale(v)
+        m = is_def(dir)? assert(is_num(v),"v must be a scalar when dir is given")
+                         assert(len(dir)<=3 && norm(dir)>0, "dir must be a nonzero vector with 3 or fewer entries")
+                         rot(from=dir,to=RIGHT,reverse=true)
+                           * xscale(v,cp=rot(from=dir,to=RIGHT,p=cp))
+                           * rot(from=dir,to=RIGHT)
+          :
+            let(v=force_list(v,3))
+            cp==[0,0,0] ? affine3d_scale(v)
           : affine3d_translate(point3d(cp))
             * affine3d_scale(v)
             * affine3d_translate(point3d(-cp))
@@ -848,18 +872,14 @@ function scale(v=1, p=_NO_ARG, cp=[0,0,0]) =
 //   mat = xscale(x, [cp=]);
 //
 // Description:
-//   Scales along the X axis by the scaling factor `x`.
-//   * Called as the built-in module, scales all children.
-//   * Called as a function with a point in the `p` argument, returns the scaled point.
-//   * Called as a function with a list of points in the `p` argument, returns the list of scaled points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the scaled patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the scaled VNF.
-//   * Called as a function without a `p` argument, and a 2D list of scaling factors in `v`, returns an affine2d scaling matrix.
-//   * Called as a function without a `p` argument, and a 3D list of scaling factors in `v`, returns an affine3d scaling matrix.
+//   Scales in the X direction by the scale factor `x`. If `cp` is given either as a scalar X value or as an [X,Y,Z] value then X is used as the center for the scaling.
+//   * If called as the built-in module, scales all children.
+//   * If called as a function with the `p` argument, returns the scaled version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
-//   x = Factor to scale by, along the X axis.
-//   p = A point, path, bezier patch, or VNF to scale, when called as a function.
+//   x = Factor to scale by, along the X axis.  Default: 1
+//   p = (function only) A point, list of points, Bezier patch or VNF to be scaled.
 //   ---
 //   cp = If given as a point, centers the scaling on the point `cp`.  If given as a scalar, centers scaling on the point `[cp,0,0]`
 //
@@ -869,8 +889,9 @@ function scale(v=1, p=_NO_ARG, cp=[0,0,0]) =
 // Example(2D): Scaling Points
 //   path = circle(d=50,$fn=12);
 //   #stroke(path,closed=true);
-//   stroke(xscale(2,p=path),closed=true);
-module xscale(x=1, p, cp=0) {
+//   stroke(xscale(2,path),closed=true);
+module xscale(x=1, p, _named, cp=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);      
     assert(is_undef(p), "Module form `xscale()` does not accept p= argument.");
     cp = is_num(cp)? [cp,0,0] : cp;
@@ -881,7 +902,8 @@ module xscale(x=1, p, cp=0) {
     }
 }
 
-function xscale(x=1, p=_NO_ARG, cp=0) =
+function xscale(x=1, p=_NO_ARG, _named, cp=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_finite(x))
     assert(p==_NO_ARG || is_list(p))
     assert(is_finite(cp) || is_vector(cp))
@@ -904,18 +926,15 @@ function xscale(x=1, p=_NO_ARG, cp=0) =
 //   mat = yscale(y, [cp=]);
 //
 // Description:
-//   Scales along the Y axis by the scaling factor `y`.
-//   * Called as the built-in module, scales all children.
-//   * Called as a function with a point in the `p` argument, returns the scaled point.
-//   * Called as a function with a list of points in the `p` argument, returns the list of scaled points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the scaled patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the scaled VNF.
-//   * Called as a function without a `p` argument, and a 2D list of scaling factors in `v`, returns an affine2d scaling matrix.
-//   * Called as a function without a `p` argument, and a 3D list of scaling factors in `v`, returns an affine3d scaling matrix.
+//   Scales in the Y direction by the scale factor `y`.  If `cp` is given either as a scalar Y value or as an [X,Y,Z] value then Y is used
+//   as the center for the scaling.
+//   * If called as the built-in module, scales all children.
+//   * If called as a function with the `p` argument, returns the scaled version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
-//   y = Factor to scale by, along the Y axis.
-//   p = A point, path, bezier patch, or VNF to scale, when called as a function.
+//   y = Factor to scale by, along the Y axis.  Default: 1
+//   p = (function only) A point, list of points, Bezier patch or VNF to be scaled.
 //   ---
 //   cp = If given as a point, centers the scaling on the point `cp`.  If given as a scalar, centers scaling on the point `[0,cp,0]`
 //
@@ -925,8 +944,9 @@ function xscale(x=1, p=_NO_ARG, cp=0) =
 // Example(2D): Scaling Points
 //   path = circle(d=50,$fn=12);
 //   #stroke(path,closed=true);
-//   stroke(yscale(2,p=path),closed=true);
-module yscale(y=1, p, cp=0) {
+//   stroke(yscale(2,path),closed=true);
+module yscale(y=1, p, _named, cp=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);      
     assert(is_undef(p), "Module form `yscale()` does not accept p= argument.");
     cp = is_num(cp)? [0,cp,0] : cp;
@@ -937,7 +957,8 @@ module yscale(y=1, p, cp=0) {
     }
 }
 
-function yscale(y=1, p=_NO_ARG, cp=0) =
+function yscale(y=1, p=_NO_ARG, _named, cp=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_finite(y))
     assert(p==_NO_ARG || is_list(p))
     assert(is_finite(cp) || is_vector(cp))
@@ -960,18 +981,15 @@ function yscale(y=1, p=_NO_ARG, cp=0) =
 //   mat = zscale(z, [cp=]);
 //
 // Description:
-//   Scales along the Z axis by the scaling factor `z`.
-//   * Called as the built-in module, scales all children.
-//   * Called as a function with a point in the `p` argument, returns the scaled point.
-//   * Called as a function with a list of points in the `p` argument, returns the list of scaled points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the scaled patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the scaled VNF.
-//   * Called as a function without a `p` argument, and a 2D list of scaling factors in `v`, returns an affine2d scaling matrix.
-//   * Called as a function without a `p` argument, and a 3D list of scaling factors in `v`, returns an affine3d scaling matrix.
+//   Scales along the Z axis by the scaling factor `z`.  If `cp` is given either as a scalar Z value or as an [X,Y,Z] value then Z is used
+//   as the center for the scaling.
+//   * If called as the built-in module, scales all children.
+//   * If called as a function with the `p` argument, returns the scaled version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
 //
 // Arguments:
-//   z = Factor to scale by, along the Z axis.
-//   p = A point, path, bezier patch, or VNF to scale, when called as a function.
+//   z = Factor to scale by, along the Z axis.  Default: 1
+//   p = (function only) A point, list of points, Bezier patch or VNF to be scaled.
 //   ---
 //   cp = If given as a point, centers the scaling on the point `cp`.  If given as a scalar, centers scaling on the point `[0,0,cp]`
 //
@@ -979,10 +997,11 @@ function yscale(y=1, p=_NO_ARG, cp=0) =
 //   zscale(3) sphere(r=10);
 //
 // Example: Scaling Points
-//   path = xrot(90,p=path3d(circle(d=50,$fn=12)));
+//   path = xrot(90,path3d(circle(d=50,$fn=12)));
 //   #stroke(path,closed=true);
 //   stroke(zscale(2,path),closed=true);
-module zscale(z=1, p, cp=0) {
+module zscale(z=1, p, _named, cp=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     req_children($children);      
     assert(is_undef(p), "Module form `zscale()` does not accept p= argument.");
     cp = is_num(cp)? [0,0,cp] : cp;
@@ -993,7 +1012,8 @@ module zscale(z=1, p, cp=0) {
     }
 }
 
-function zscale(z=1, p=_NO_ARG, cp=0) =
+function zscale(z=1, p=_NO_ARG, _named, cp=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_finite(z))
     assert(is_undef(p) || is_list(p))
     assert(is_finite(cp) || is_vector(cp))
@@ -1021,17 +1041,13 @@ function zscale(z=1, p=_NO_ARG, cp=0) =
 //
 // Description:
 //   Mirrors/reflects across the plane or line whose normal vector is given in `v`.
-//   * Called as the built-in module, mirrors all children across the line/plane.
-//   * Called as a function with a point in the `p` argument, returns the point mirrored across the line/plane.
-//   * Called as a function with a list of points in the `p` argument, returns the list of points, with each one mirrored across the line/plane.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the mirrored patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the mirrored VNF.
-//   * Called as a function without a `p` argument, and with a 2D normal vector `v`, returns the affine2d 3x3 mirror matrix.
-//   * Called as a function without a `p` argument, and with a 3D normal vector `v`, returns the affine3d 4x4 mirror matrix.
+//   * Called as the built-in module, mirrors all children.
+//   * If called as a function with the `p` argument, returns the mirrored version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * Called as a function without a `p` argument, returns a 4x4 transformation matrix. 
 //
 // Arguments:
 //   v = The normal vector of the line or plane to mirror across.
-//   p = If called as a function, the point or list of points to scale.
+//   p = (function only) A point, list of points, Bezier patch or VNF to reflect.
 //
 // Example:
 //   n = [1,0,0];
@@ -1069,7 +1085,7 @@ function zscale(z=1, p=_NO_ARG, cp=0) =
 //   color("gray") rot(from=[0,1],to=n) stroke([[-60,0],[60,0]]);
 //   color("red") stroke([[0,0],10*n],endcap2="arrow2");
 //   #stroke(path,closed=true);
-//   stroke(mirror(n, p=path),closed=true);
+//   stroke(mirror(n, path),closed=true);
 //
 // Example(2D):
 //   n = [1,1];
@@ -1077,12 +1093,14 @@ function zscale(z=1, p=_NO_ARG, cp=0) =
 //   color("gray") rot(from=[0,1],to=n) stroke([[-60,0],[60,0]]);
 //   color("red") stroke([[0,0],10*n],endcap2="arrow2");
 //   #stroke(path,closed=true);
-//   stroke(mirror(n, p=path),closed=true);
+//   stroke(mirror(n, path),closed=true);
 //
 function mirror(v, p=_NO_ARG) =
-    assert(is_vector(v))
+    assert(is_vector(v) && (len(v)==2 || len(v)==3), "Vector v must be a 2-vector or 3-vector")
     assert(p==_NO_ARG || is_list(p),"Invalid pointlist")
-    let(m = affine3d_mirror(v))
+    let(
+        m = norm(v)==0 ? IDENT : affine3d_mirror(v)
+    )
     p==_NO_ARG? m : apply(m,p);
 
 
@@ -1101,16 +1119,13 @@ function mirror(v, p=_NO_ARG) =
 //   mat = xflip([x=]);
 //
 // Description:
-//   Mirrors/reflects across the origin [0,0,0], along the X axis.  If `x` is given, reflects across [x,0,0] instead.
-//   * Called as the built-in module, mirrors all children across the line/plane.
-//   * Called as a function with a point in the `p` argument, returns the point mirrored across the line/plane.
-//   * Called as a function with a list of points in the `p` argument, returns the list of points, with each one mirrored across the line/plane.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the mirrored patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the mirrored VNF.
-//   * Called as a function without a `p` argument, returns the affine3d 4x4 mirror matrix.
+//   Mirrors/reflects across the origin [0,0,0], along the X axis.  If `x` is given as a scalar, reflects across [x,0,0].  
+//   * If called as a module, mirrors all children.
+//   * If called as a function with the `p` argument, returns the reflected version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
 //
 // Arguments:
-//   p = If given, the point, path, patch, or VNF to mirror.  Function use only.
+//   p = (function only) A point, list of points, Bezier patch or VNF to reflect.
 //   x = The X coordinate of the plane of reflection.  Default: 0
 //
 // Example:
@@ -1124,7 +1139,7 @@ function mirror(v, p=_NO_ARG) =
 //   color("red", 0.333) yrot(90) cylinder(d1=10, d2=0, h=20);
 module xflip(p, x=0) {
     req_children($children);        
-    assert(is_undef(p), "Module form `zflip()` does not accept p= argument.");
+    assert(is_undef(p), "Module form `xflip()` does not accept p= argument.");
     translate([x,0,0])
         mirror([1,0,0])
             translate([-x,0,0]) children();
@@ -1157,16 +1172,13 @@ function xflip(p=_NO_ARG, x=0) =
 //   mat = yflip([y=]);
 //
 // Description:
-//   Mirrors/reflects across the origin [0,0,0], along the Y axis.  If `y` is given, reflects across [0,y,0] instead.
-//   * Called as the built-in module, mirrors all children across the line/plane.
-//   * Called as a function with a point in the `p` argument, returns the point mirrored across the line/plane.
-//   * Called as a function with a list of points in the `p` argument, returns the list of points, with each one mirrored across the line/plane.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the mirrored patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the mirrored VNF.
-//   * Called as a function without a `p` argument, returns the affine3d 4x4 mirror matrix.
+//   Mirrors/reflects across the origin [0,0,0], along the Y axis.  If `y` is given as a scalar, reflects across [0,y,0] instead.
+//   * If called as a module, mirrors all children.
+//   * If called as a function with the `p` argument, returns the reflected version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
 //
 // Arguments:
-//   p = If given, the point, path, patch, or VNF to mirror.  Function use only.
+//   p = (function only) A point, list of points, Bezier patch or VNF to reflect.
 //   y = The Y coordinate of the plane of reflection.  Default: 0
 //
 // Example:
@@ -1213,16 +1225,13 @@ function yflip(p=_NO_ARG, y=0) =
 //   mat = zflip([z=]);
 //
 // Description:
-//   Mirrors/reflects across the origin [0,0,0], along the Z axis.  If `z` is given, reflects across [0,0,z] instead.
-//   * Called as the built-in module, mirrors all children across the line/plane.
-//   * Called as a function with a point in the `p` argument, returns the point mirrored across the line/plane.
-//   * Called as a function with a list of points in the `p` argument, returns the list of points, with each one mirrored across the line/plane.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the mirrored patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the mirrored VNF.
-//   * Called as a function without a `p` argument, returns the affine3d 4x4 mirror matrix.
+//   Mirrors/reflects across the origin [0,0,0], along the Z axis.  If `z` is given as a scalar, reflects across [0,0,z] instead.
+//   * If called as a module, mirrors all children.
+//   * If called as a function with the `p` argument, returns the reflected version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * If called as a function without a `p` argument, returns a 4x4 transformation matrix.
 //
 // Arguments:
-//   p = If given, the point, path, patch, or VNF to mirror.  Function use only.
+//   p = (function only) A point, list of points, Bezier patch or VNF to reflect.
 //   z = The Z coordinate of the plane of reflection.  Default: 0
 //
 // Example:
@@ -1274,20 +1283,25 @@ function zflip(p=_NO_ARG, z=0) =
 // Description:
 //   Maps one coordinate frame to another.  You must specify two or
 //   three of `x`, `y`, and `z`.  The specified axes are mapped to the vectors you supplied, so if you
-//   specify x=[1,1] then the x axis will be mapped to the line y=x.  If you
+//   specify x=[1,1,0] then the x axis is mapped to the line y=x.  If you
 //   give two inputs, the third vector is mapped to the appropriate normal to maintain a right hand
-//   coordinate system.  If the vectors you give are orthogonal the result will be a rotation and the
-//   `reverse` parameter will supply the inverse map, which enables you to map two arbitrary
+//   coordinate system.  For orthogonal right-handed axes the result is a rotation, and the
+//   `reverse` parameter supplies the inverse map, which enables you to map two arbitrary
 //   coordinate systems to each other by using the canonical coordinate system as an intermediary.
 //   You cannot use the `reverse` option with non-orthogonal inputs.  Note that only the direction
-//   of the specified vectors matters: the transformation will not apply scaling, though it can
-//   skew if your provide non-orthogonal axes.
-//
+//   of the specified vectors matters: each destination axis has unit length.  Non-orthogonal
+//   axes can still change the lengths of other vectors and can skew the object.
+//   .
+//   You can use `frame_map()` as a module, or as a function.  In the functional form, you 
+//   need to provide the points to be transformed with the `p=` named argument (except in the
+//   less common situation where you give all three of `x`, `y`, and `z`).
+//   The functional form with no `p=` argument returns a 4x4 transformation matrix.  
 // Arguments:
 //   x = Destination 3D vector for x axis.
 //   y = Destination 3D vector for y axis.
 //   z = Destination 3D vector for z axis.
-//   p = If given, the point, path, patch, or VNF to operate on.  Function use only.
+//   p = (function only) A point, list of points, Bezier patch or VNF to operate on.
+//   ---
 //   reverse = reverse direction of the map for orthogonal inputs.  Default: false
 //
 // Example:  Remap axes after linear extrusion
@@ -1309,9 +1323,10 @@ function zflip(p=_NO_ARG, z=0) =
 //      color("green") stroke([[0,0,0],10*[-1,1,0]]);
 //   }
 //
-function frame_map(x,y,z, p=_NO_ARG, reverse=false) =
+function frame_map(x,y,z, p=_NO_ARG, _named, reverse=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     p != _NO_ARG
-    ? apply(frame_map(x,y,z,reverse=reverse), p)
+    ? apply(frame_map(x=x,y=y,z=z,reverse=reverse), p)
     :
     assert(num_defined([x,y,z])>=2, "Must define at least two inputs")
     let(
@@ -1326,9 +1341,9 @@ function frame_map(x,y,z, p=_NO_ARG, reverse=false) =
         x = is_undef(x)? undef : unit(x,RIGHT),
         y = is_undef(y)? undef : unit(y,BACK),
         z = is_undef(z)? undef : unit(z,UP),
-        map = is_undef(x)? [cross(y,z), y, z] :
-            is_undef(y)? [x, cross(z,x), z] :
-            is_undef(z)? [x, y, cross(x,y)] :
+        map = is_undef(x)? [unit(cross(y,z)), y, z] :
+            is_undef(y)? [x, unit(cross(z,x)), z] :
+            is_undef(z)? [x, y, unit(cross(x,y))] :
             [x, y, z]
     )
     reverse? (
@@ -1344,11 +1359,12 @@ function frame_map(x,y,z, p=_NO_ARG, reverse=false) =
     ) : [for (r=transpose(map)) [for (c=r) c, 0], [0,0,0,1]];
 
 
-module frame_map(x,y,z,p,reverse=false)
+module frame_map(x,y,z,p,_named, reverse=false)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
    req_children($children);        
    assert(is_undef(p), "Module form `frame_map()` does not accept p= argument.");
-   multmatrix(frame_map(x,y,z,reverse=reverse))
+   multmatrix(frame_map(x=x,y=y,z=z,reverse=reverse))
        children();
 }
 
@@ -1362,22 +1378,20 @@ module frame_map(x,y,z,p,reverse=false)
 //
 // Usage: As Module
 //   skew([sxy=]|[axy=], [sxz=]|[axz=], [syx=]|[ayx=], [syz=]|[ayz=], [szx=]|[azx=], [szy=]|[azy=]) CHILDREN;
-// Usage: As Function
+// Usage: As Function to transform an input
 //   pts = skew(p, [sxy=]|[axy=], [sxz=]|[axz=], [syx=]|[ayx=], [syz=]|[ayz=], [szx=]|[azx=], [szy=]|[azy=]);
-// Usage: Get Affine Matrix
+// Usage: Get Skewing Transformation Matrix
 //   mat = skew([sxy=]|[axy=], [sxz=]|[axz=], [syx=]|[ayx=], [syz=]|[ayz=], [szx=]|[azx=], [szy=]|[azy=]);
 //
 // Description:
 //   Skews geometry by the given skew factors.  Skewing is also referred to as shearing.  
-//   * Called as the built-in module, skews all children.
-//   * Called as a function with a point in the `p` argument, returns the skewed point.
-//   * Called as a function with a list of points in the `p` argument, returns the list of skewed points.
-//   * Called as a function with a [bezier patch](beziers.scad) in the `p` argument, returns the skewed patch.
-//   * Called as a function with a [VNF structure](vnf.scad) in the `p` argument, returns the skewed VNF.
-//   * Called as a function without a `p` argument, returns the affine3d 4x4 skew matrix.
-//   Each skew factor is a multiplier.  For example, if `sxy=2`, then it will skew along the X axis by 2x the value of the Y axis.
+//   * If called as a module, skews all the children.
+//   * If called as a function with the `p` argument, returns the skewed version of that `p` argument.  The `p` argument can be a point, list of points, [bezier patch](beziers.scad) or [VNF structure](vnf.scad).
+//   * Called as a function without a `p` argument, returns the 4x4 transformation skew matrix.
+//   .
+//   Each skew factor is a multiplier.  For example, if `sxy=2`, then it skews along the X axis by 2x the value of the Y axis.
 // Arguments:
-//   p = If given, the point, path, patch, or VNF to skew.  Function use only.
+//   p = (function only) The point, path, Bezier patch, or VNF to skew. 
 //   ---
 //   sxy = Skew factor multiplier for skewing along the X axis as you get farther from the Y axis.  Default: 0
 //   sxz = Skew factor multiplier for skewing along the X axis as you get farther from the Z axis.  Default: 0
@@ -1414,14 +1428,15 @@ module frame_map(x,y,z,p,reverse=false)
 // Example(FlatSpin,VPD=275): Skew Along Multiple Axes.
 //   skew(sxy=0.5, syx=0.3, szy=0.75) cube(40, center=true);
 // Example(2D): Calling as a 2D Function
-//   pts = skew(p=square(40,center=true), sxy=0.5);
+//   pts = skew(square(40,center=true), sxy=0.5);
 //   color("yellow") stroke(pts, closed=true);
 //   color("blue") move_copies(pts) circle(d=3, $fn=8);
 // Example(FlatSpin,VPD=175): Calling as a 3D Function
-//   pts = skew(p=path3d(square(40,center=true)), szx=0.5, szy=0.3);
+//   pts = skew(path3d(square(40,center=true)), szx=0.5, szy=0.3);
 //   stroke(pts,closed=true,dots=true,dots_color="blue");
-module skew(p, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, azy)
+module skew(p, _named, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, azy)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 0 are accepted)");
     req_children($children);          
     assert(is_undef(p), "Module form `skew()` does not accept p= argument.");
     mat = skew(
@@ -1431,7 +1446,8 @@ module skew(p, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, azy)
     multmatrix(mat) children();
 }
 
-function skew(p=_NO_ARG, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, azy) =
+function skew(p=_NO_ARG, _named, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, azy) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     assert(num_defined([sxy,axy]) < 2)
     assert(num_defined([sxz,axz]) < 2)
     assert(num_defined([syx,ayx]) < 2)
@@ -1471,7 +1487,7 @@ function skew(p=_NO_ARG, sxy, sxz, syx, syz, szx, szy, axy, axz, ayx, ayz, azx, 
 /// See Also: is_affine(), is_matrix()
 /// Description:
 ///   Checks if the input is a 3D transform that does not act on the z coordinate, except possibly
-///   for a simple scaling of z.  Note that an input which is only a zscale returns false.
+///   for a simple scaling of Z.  An input that is a pure scaling of Z returns false.
 /// Arguments:
 ///   t = The transformation matrix to check.
 /// Example:
@@ -1500,16 +1516,18 @@ function is_2d_transform(t) =    // z-parameters are zero, except we allow t[2][
 // Description:
 //   Applies the specified transformation matrix `transform` to a point, point list, bezier patch or VNF.
 //   When `points` contains 2D or 3D points the transform matrix may be a 4x4 affine matrix or a 3x4 
-//   matrix&mdash;the 4x4 matrix with its final row removed.  When the data is 2D the matrix must not operate on the Z axis,
-//   except possibly by scaling it.  When points contains 2D data you can also supply the transform as
+//   matrix&mdash;the 4x4 matrix with its final row removed.
+//   For 2D data the matrix may not move or mix Z (no Z translation, and no shear or
+//   rotation that changes Z); a Z scale is ignored if the matrix also changes X or Y, but
+//   rejected if it's the only change.  When points contains 2D data you can also supply the transform as
 //   a 3x3 affine transformation matrix or the corresponding 2x3 matrix with the last row deleted.
 //   .
-//   Any other combination of matrices will produce an error, including acting with a 2D matrix (3x3) on 3D data.
+//   Any other combination of matrices produces an error, including acting with a 2D matrix (3x3) on 3D data.
 //   The output of apply is always the same dimension as the input&mdash;projections are not supported.
 //   .
 //   Note that a matrix with a negative determinant such as any mirror reflection flips the orientation of faces.
-//   If the transform matrix is square then apply() checks the determinant and if it is negative, apply() reverses the face order so that
-//   the transformed VNF has faces with the same winding direction as the original VNF.  This adjustment applies
+//   For either a 4x4 or 3x4 transform, apply() checks the determinant of the effective linear transformation
+//   and reverses each face's vertex order when it is negative, preserving the VNF's winding convention.  This adjustment applies
 //   only to VNFs, not to beziers or point lists.  
 //
 // Arguments:
@@ -1541,9 +1559,14 @@ function apply(transform,points) =
     points==[] ? []
   : is_vector(points) ? _apply(transform, [points])[0]    // point
   : is_vnf(points) ?                                      // vnf
+        points[0]==[] ? points :
         let(
             newvnf = [_apply(transform, points[0]), points[1]],
-            reverse = (len(transform)==len(transform[0])) && determinant(transform)<0
+            // Use the same homogeneous normalization as _apply().  A 3x4
+            // matrix has an implicit final row [0,0,0,1].
+            linear = [for (i=[0:2]) [for (j=[0:2]) transform[i][j]]]
+                     / (len(transform)==4 ? transform[3][3] : 1),
+            reverse = determinant(linear)<0
         )
         reverse ? vnf_reverse_faces(newvnf) : newvnf
   : is_list(points) && is_list(points[0]) && is_vector(points[0][0])    // bezier patch
@@ -1574,7 +1597,10 @@ function _apply(transform,points) =
                           "), data of dimension ",datadim));
 
 
-// Section: Saving and restoring 
+// Saving and restoring of transformations
+//
+// In this section the standard transformations are redefined so that
+// they update $transform 
 
 
 $transform = IDENT;
@@ -1598,13 +1624,27 @@ module rotate(a,v)
   _rotate(a=a,v=v) children();
 }  
 
-module scale(v)
+module scale(v,_named, cp=[0,0,0],dir)
 {
-  s3 = is_finite(v) ? affine3d_scale([v,v,v])
-     : is_vector(v) ? affine3d_scale(v)
-     : IDENT;
-  $transform = $transform * s3;
-  _scale(v) children();
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
+  if (cp!=[0,0,0] || is_def(dir))
+    multmatrix(scale(v=v,cp=cp,dir=dir)) children();
+  else {
+    s3 = is_finite(v) ? affine3d_scale([v,v,v])
+       : is_vector(v) ? affine3d_scale(v)
+       : IDENT;
+    $transform = $transform * s3;
+    _scale(v) children();
+  }  
+}
+
+
+module mirror(v=[1,0,0])
+{
+    m = is_vector(v) && (len(v)==2 || len(v)==3) && norm(v)>0
+      ? affine3d_mirror(v) : IDENT;
+    $transform = $transform * m;
+    _mirror(v) children();
 }
 
 

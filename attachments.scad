@@ -1,16 +1,23 @@
 //////////////////////////////////////////////////////////////////////
 // LibFile: attachments.scad
-//   The modules in this file allows you to attach one object to another by making one object the child of another object.
-//   You can place the child object in relation to its parent object and control the position and orientation
-//   relative to the parent.  The modifiers allow you to treat children in ways different from simple union, such
-//   as differencing them from the parent, or changing their color.  Attachment works only when the parent and child
-//   are both written to support attachment.  Also included in this file  are the tools to make your own "attachable" objects.
+//   The modules in this file allows you to attach one object to another by making one object the
+//   child of another object. You can place the child object in relation to its parent object and
+//   control the position and orientation relative to the parent.  The modifiers allow you to treat
+//   children in ways different from simple union, such as differencing them from the parent, or
+//   changing their color.  Attachment works only when the parent and child are both written to
+//   support attachment.  Also included in this file  are the tools to make your own "attachable"
+//   objects.
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Basic Modeling
-// FileSummary: Positioning objects on or relative to other objects.  Making your own objects support attachment.
+// FileTitle: Attachments
+// FileSummary: Position objects on or relative to other objects.  Make your own objects support attachment.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_ATTACHMENTS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("\u26A0 Warning: attachments.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 // Default values for attachment code.
 $tags=undef;      // for backward compatibility
@@ -18,7 +25,7 @@ $tag = "";
 $save_tag = undef;
 $tag_prefix = "";
 $overlap = 0;
-$color = "default";
+$color = ["default",undef];
 $save_color = undef;         // Saved color to revert back for children
 
 $anchor_override = undef;
@@ -32,6 +39,9 @@ $parent_orient = UP;
 
 $parent_size = undef;
 $parent_geom = undef;
+$parent_parts = undef;
+
+$change_anchors = undef; // Anchor changes to propagate; processed by attachable() 
 
 $attach_inside = false;  // If true, flip the meaning of the inside parameter for align() and attach()
 
@@ -48,6 +58,9 @@ $ghosting=false;    // Ghosting is in effect, so don't apply it again
 $highlight_this=false;
 $highlight=false;
 
+$hide_this=false;
+$anchor_inside=false;
+
 _ANCHOR_TYPES = ["intersect","hull"];
 
 
@@ -61,72 +74,76 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //   - Orientation is rotating an object so that its top is pointed toward a given vector.
 //   .
 //   An object is first be translated to its anchor position, then spun, then oriented.
-//   For a detailed step-by-step explanation of attachments, see the [Attachments Tutorial](Tutorial-Attachment-Relative-Positioning).
+//   For a detailed step-by-step explanation of attachments,
+//   see the [Attachments Tutorial](Tutorial-Attachment-Relative-Positioning).
 //   .
 //   For describing directions, faces, edges, and corners the library provides a set of shortcuts
-//   all based on combinations of unit direction vectors.  You can use these for anchoring and orienting
-//   attachable objects.  You can also them to specify edge sets for rounding or chamfering cuboids,
-//   or for placing edge, face and corner masks.
+//   all based on combinations of unit direction vectors.  You can use these for anchoring and
+//   orienting attachable objects.  You can also them to specify edge sets for rounding or
+//   chamfering cuboids, or for placing edge, face and corner masks.
 // Subsection: Anchor
 //   Anchoring is specified with the `anchor` argument in most shape modules.  Specifying `anchor`
 //   when creating an object translates the object so that the anchor point is at the origin
 //   (0,0,0).  Anchoring always occurs before spin and orientation are applied.
 //   .
-//   An anchor can be referred to in one of two ways; as a directional vector, or as a named anchor string.
+//   An anchor can be referred to in one of two ways; as a directional vector, or as a named anchor
+//   string.
 //   .
 //   When given as a vector, it points, in a general way, toward the face, edge, or corner of the
 //   object that you want the anchor for, relative to the center of the object.  You can simply
 //   specify a vector like `[0,0,1]` to anchor an object at the Z+ end, but you can also use
-//   directional constants with names like `TOP`, `BOTTOM`, `LEFT`, `RIGHT` and `BACK` that you can add together
-//   to specify anchor points.  See [specifying directions](attachments.scad#subsection-specifying-directions)
-//   below for the full list of pre-defined directional constants.
+//   directional constants with names like `TOP`, `BOTTOM`, `LEFT`, `RIGHT` and `BACK` that you can
+//   add together to specify anchor points.  See
+//   [specifying directions](attachments.scad#subsection-specifying-directions) below for the full
+//   list of pre-defined directional constants.
 //   .
 //   For example:
 //   - `[0,0,1]` is the same as `TOP` and refers to the center of the top face.
 //   - `[-1,0,1]` is the same as `TOP+LEFT`, and refers to the center of the top-left edge.
 //   - `[1,1,-1]` is the same as `BOTTOM+BACK+RIGHT`, and refers to the bottom-back-right corner.
 //   .
-//   When the object is cubical or rectangular in shape the anchors must have zero or one values
-//   for their components and they refer to the face centers, edge centers, or corners of the object.
-//   The direction of a face anchor is perpendicular to the face, pointing outward.  The direction of an edge
-//   anchor is the average of the anchor directions of the two faces the edge is between.  The direction
-//   of a corner anchor is the average of the anchor directions of the three faces the corner is
-//   on.
+//   When the object is cubical or rectangular in shape the anchor components must be 0, -1, or 1
+//   and these values specify the face centers, edge centers, or corners of the object. The
+//   direction of a face anchor is perpendicular to the face, pointing outward.  The direction of an
+//   edge anchor is the average of the anchor directions of the two faces on either side of the
+//   edge.  The direction of a corner anchor is the average of the anchor directions of the three
+//   faces meeting at the corner.
 //   .
-//   When the object is cylindrical, conical, or spherical in nature, the anchors are located
-//   around the surface of the cylinder, cone, or sphere, relative to the center.
-//   You can generally use an arbitrary vector to get an anchor positioned anywhere on the curved
-//   surface of such an object, and the anchor direction is the surface normal at the anchor location.
-//   However, for anchor component pointing toward the flat face should be either -1, 1, or 0, and
-//   anchors that point diagonally toward one of the flat faces select a point on the edge.
+//   When the object is cylindrical or conical and aligned with the z axis the z component of an
+//   anchor must be 0, 1 or -1.  For selecting the flat faces the x and y components must be zero,
+//   but otherwise, the x and y components can be arbitrary and select any angle on either the
+//   circular edges (if anchor.z is nonzero) or on the center of the curved face (if anchor.z is
+//   zero).  When the object is spherical the anchors are arbitrary and can select any location on
+//   the sphere. Anchors on curved surfaces are oriented normal to the surface.  Anchors on edges
+//   are oriented to divide the edge angle.
 //   .
-//   For objects in two dimensions, the natural expectation is for TOP and BOTTOM to refer to the Y direction
-//   of the shape.  To support this, if you give an anchor in 2D that has anchor.y=0 then the Z component
-//   is mapped to the Y direction.  This  means you can use TOP and BOTTOM for anchors of 2D objects.
-//   But remember that TOP and BOTTOM are three dimensional vectors and this is a special interpretation
-//   for 2d anchoring.
+//   For objects in two dimensions, the natural expectation is for TOP and BOTTOM to refer to the Y
+//   direction of the shape.  To support this, if you give an anchor in 2D that has anchor.y=0 then
+//   the Z component is mapped to the Y direction.  This  means you can use TOP and BOTTOM for
+//   anchors of 2D objects. But remember that TOP and BOTTOM are three dimensional vectors and this
+//   is a special interpretation for 2d anchoring.
 //   .
-//   Some more complex objects, like screws and stepper motors, have named anchors to refer to places
-//   on the object that are not at one of the standard faces, edges or corners.  For example, stepper
-//   motors have anchors for `"screw1"`, `"screw2"`, etc. to refer to the various screwholes on the
-//   stepper motor shape.  The names, positions, directions, and spins of these anchors are
+//   Some more complex objects, like screws and stepper motors, have named anchors to refer to
+//   places on the object that are not at one of the standard faces, edges or corners.  For example,
+//   stepper motors have anchors for `"screw1"`, `"screw2"`, etc. to refer to the various screwholes
+//   on the stepper motor shape.  The names, positions, directions, and spins of these anchors are
 //   specific to the object, and are documented when they exist.
 //   .
-//   The anchor argument is ignored if you use {{align()}} or the two-argument form of {{attach()}} because
-//   these modules provide their own anchoring for their children.  
+//   The anchor argument is ignored if you use {{align()}} or the two-argument form of {{attach()}}
+//   because these modules provide their own anchoring for their children.
 // Subsection: Spin
-//   Spin is specified with the `spin` argument in most shape modules.  Specifying a spin
-//   angle when creating an object rotates the object counter-clockwise around the Z axis by the given
-//   number of degrees.  Spin is always applied after anchoring, and before orientation.
-//   Since spin is applied **after** anchoring it does not, in general, rotate around the object's center,
-//   so it is not always what you might think of intuitively as spinning the shape.  
+//   Spin is specified with the `spin` argument in most shape modules.  Specifying a spin angle when
+//   creating an object rotates the object counter-clockwise around the Z axis by the given number
+//   of degrees.  Spin is always applied after anchoring, and before orientation. Since spin is
+//   applied **after** anchoring it does not, in general, rotate around the object's center, so it
+//   is not always what you might think of intuitively as spinning the shape.
 // Subsection: Orient
-//   Orientation is specified with the `orient` argument in most shape modules.  Specifying `orient`
-//   when creating an object rotates the object such that the top of the object points
-//   at the vector direction given in the `orient` argument.  Orientation is always applied after
-//   anchoring and spin.  The constants `UP`, `DOWN`, `FRONT`, `BACK`, `LEFT`, and `RIGHT` can be
-//   added together to form the directional vector for this (e.g. `LEFT+BACK`).  The orient parameter
-//   is ignored when you use {{attach()}} with two arguments, because {{attach()}} provides its own orientation. 
+//   Orientation is specified with the `orient` argument in most shape modules. Specifying `orient`
+//   when creating an object rotates the object such that the top of the object points at the vector
+//   direction given in the `orient` argument.  Orientation is always applied after anchoring and
+//   spin. The constants `UP`, `DOWN`, `FRONT`, `BACK`, `LEFT`, and `RIGHT` can be added together to
+//   form the directional vector for this (e.g. `LEFT+BACK`).  The orient parameter is ignored when
+//   you use {{attach()}} with two arguments, because {{attach()}} provides its own orientation.
 // Subsection: Specifying Directions
 //   You can use direction vectors to specify anchors for objects or to specify edges, faces, and
 //   corners of cubes.  You can simply specify these direction vectors numerically, but another
@@ -181,9 +198,9 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //   }
 //   stroke(path2d([[0,0,0],BACK]), endcap2="arrow2", width=.05);
 // Subsection: Specifying Faces
-//   Modules operating on faces accept a list of faces to describe the faces to operate on.  Each
-//   face is given by a vector that points to that face.  Attachments of cuboid objects onto their faces also
-//   work by choosing an attachment face with a single vector in the same manner.
+//   Modules operating on faces accept a list of faces to describe the faces to operate on. Each
+//   face is given by a vector that points to that face. Attachments of cuboid objects onto their
+//   faces also work by choosing an attachment face with a single vector in the same manner.
 // Figure(3D,Big,NoScales,VPD=275): The six faces of the cube.  Some have faces have more than one name.
 //   ydistribute(50) {
 //      xdistribute(35){
@@ -198,17 +215,16 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //      }
 //   }
 // Subsection: Specifying Edges
-//   Modules operating on edges use two arguments to describe the edge set they will use: The `edges` argument
-//   is a list of edge set descriptors to include in the edge set, and the `except` argument is a list of
-//   edge set descriptors to remove from the edge set.
-//   The default value for `edges` is `"ALL"`, the set of all edges.
-//   The default value for `except` is the    empty set, meaning no edges are removed.
-//   If either argument is just a single edge set
-//   descriptor it can be passed directly rather than in a singleton list.
-//   Each edge set descriptor must be one of:
-//   - A vector pointing toward an edge, indicating that single edge.
-//   - A vector pointing toward a face, indicating all edges surrounding that face.
-//   - A vector pointing toward a corner, indicating all edges touching that corner.
+//   Modules operating on edges use two arguments to describe the edge set they use: The `edges`
+//   argument is a list of edge set descriptors to include in the edge set, and the `except`
+//   argument is a list of edge set descriptors to remove from the edge set.
+//   The default value for`edges` is `"ALL"`, the set of all edges.
+//   The default value for `except` is the empty set, meaning no edges are removed.
+//   If either argument is just a single edge set descriptor it can be passed directly rather than
+//   in a singleton list. Each edge set descriptor must be one of:
+//   - A 3-vector with entries in {-1,0,1} pointing toward an edge of a centered cube, indicating that single edge.
+//   - A 3-vector with entries in {-1,0,1} pointing toward a face of a centered cube, indicating all edges surrounding that face.
+//   - A 3-vector with entries in {-1,0,1} pointing toward a corner of a centered cube, indicating all edges touching that corner.
 //   - The string `"X"`, indicating all X axis aligned edges.
 //   - The string `"Y"`, indicating all Y axis aligned edges.
 //   - The string `"Z"`, indicating all Z axis aligned edges.
@@ -224,7 +240,8 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //       ```
 //   .
 //   You can specify edge descriptors directly by giving a vector, or you can use sums of the
-//   named direction vectors described above.  Below we show all of the edge sets you can
+//   named direction vectors described above.  
+//   Below we show all of the edge sets you can
 //   describe with sums of the direction vectors, and then we show some examples of combining
 //   edge set descriptors.
 // Figure(3D,Big,VPD=300,NoScales): Vectors pointing toward an edge select that single edge
@@ -310,17 +327,17 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //    _show_edges(_edges([TOP,BOT], TOP+RIGHT+FRONT),toplabel=["edges=[TOP,BOT]","except=TOP+RIGHT+FRONT"]);
 //   }
 // Subsection: Specifying Corners
-//   Modules operating on corners use two arguments to describe the corner set they will use: The `corners` argument
-//   is a list of corner set descriptors to include in the corner set, and the `except` argument is a list of
-//   corner set descriptors to remove from the corner set.
+//   Modules operating on corners use two arguments to describe the corner set they use: The
+//   `corners` argument is a list of corner set descriptors to include in the corner set, and the
+//   `except` argument is a list of corner set descriptors to remove from the corner set.
 //   The default value for `corners` is `"ALL"`, the set of all corners.
 //   The default value for `except` is the   empty set, meaning no corners are removed.
 //   If either argument is just a single corner set
 //   descriptor it can be passed directly rather than in a singleton list.
 //   Each corner set descriptor must be one of:
-//   - A vector pointing toward a corner, indicating that corner.
-//   - A vector pointing toward an edge indicating both corners at the ends of that edge.
-//   - A vector pointing toward a face, indicating all the corners of that face.
+//   - A 3-vector with entries in {-1,0,1} pointing toward a corner of a centered cube, indicating that corner.
+//   - A 3-vector with entries in {-1,0,1} pointing toward an edge of a centered cube indicating both corners at the ends of that edge.
+//   - A 3-vector with entries in {-1,0,1} pointing toward a face of a centered cube, indicating all the corners of that face.
 //   - The string `"ALL"`, indicating all corners.
 //   - The string `"NONE"`, indicating no corners at all.
 //   - A length 8 vector where each entry corresponds to a corner and is 1 if the corner is included and 0 if it is excluded.  The corner ordering is
@@ -392,7 +409,7 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //     _show_corners(_corners(BOT+RIGHT+FRONT),toplabel=["corners=BOT+RIGHT+FRONT"]);
 //     _show_corners(_corners([FRONT,RIGHT]), toplabel=["corners=[FRONT,RIGHT]"]);
 //   }
-// Figure(3D,Big,NoScales,VPD=300): Corners for one edge, two edges, and all the edges except the two on one edge.  Note that since the default is all edges, you need to give only the `except` argument in this case:
+// Figure(3D,Big,NoScales,VPD=300): Corners for one edge, two edges, and all the edges except the two on one edge. Because the default is all edges; you need to give only the `except` argument in this case:
 //    xdistribute(52){
 //      _show_corners(_corners(FRONT+TOP), toplabel=["corners=FRONT+TOP"]);
 //       _show_corners(_corners([FRONT+TOP,BOT+BACK]), toplabel=["corners=[FRONT+TOP,","        BOT+BACK]"]);
@@ -405,14 +422,16 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //                    toplabel=["except=[FRONT+RIGHT+TOP,","       FRONT+LEFT+BOT]"]);
 //    }
 // Subsection: Anchoring of Non-Rectangular Objects and Anchor Type (atype)
-//   We focused above on rectangular objects that have well-defined faces and edges aligned with the coordinate axes.
-//   Things get difficult when the objects are curved, or even when their edges are not neatly aligned with the coordinate axes.
-//   In these cases, the library may provide multiple different anchoring schemes, called the anchor types.  When a module supports
-//   multiple anchor types, use the `atype=` parameter to select the anchor type you need.
+//   We focused above on rectangular objects that have well-defined faces and edges aligned with the
+//   coordinate axes. Things get difficult when the objects are curved, or even when their edges are
+//   not neatly aligned with the coordinate axes. In these cases, the library may provide multiple
+//   different anchoring schemes, called the anchor types.  When a module supports multiple anchor
+//   types, use the `atype=` parameter to select the anchor type you need.
 //   .
-//   First consider the case of a simple rectangle whose corners have been rounded.  Where should the anchors lie?
-//   The default anchor type puts them in the same location as the anchors of an unrounded rectangle, which means that for
-//   positive rounding radii, they are not even located on the perimeter of the object.
+//   First consider the case of a simple rectangle whose corners have been rounded. Where should the
+//   anchors lie? The default anchor type puts them in the same location as the anchors of an
+//   unrounded rectangle, which means that for positive rounding radii, they are not even located on
+//   the perimeter of the object.
 // Figure(2D,Med,NoAxes): Default "box" atype anchors for a rounded {{rect()}}
 //   rect([100,50], rounding=[10,0,0,-20],chamfer=[0,10,-20,0]) show_anchors();
 // Continues:
@@ -421,10 +440,12 @@ _ANCHOR_TYPES = ["intersect","hull"];
 // Figure(2D,Med,NoAxes): The "perim" atype for a rounded and chamfered {{rect()}}
 //   rect([100,50], rounding=[10,0,0,-20],chamfer=[0,10,-20,0],atype="perim") show_anchors();
 // Continues:
-//   With this anchor type, the anchors are located on the perimeter.  For positive roundings they point in the standard anchor direction;
-//   for negative roundings they are parallel to the base.  As noted above, for circles, cylinders, and spheres, the anchor point is
-//   determined by choosing the point where the anchor vector intersects the shape.  On a circle, this results in an anchor whose direction
-//   matches the user provided anchor vector.  But on an ellipse, something else happens:
+//   With this anchor type, the anchors are located on the perimeter. For positive roundings they
+//   point in the standard anchor direction; for negative roundings they are parallel to the base.
+//   As noted above, for circles, cylinders, and spheres, the anchor point is determined by choosing
+//   the point where the anchor vector intersects the shape. On a circle, this results in an anchor
+//   whose direction matches the user provided anchor vector. But on an ellipse, something else
+//   happens:
 // Figure(2D,Med,NoAxes): Anchors on an ellipse.  The red arrow shows a TOP+RIGHT anchor direction. 
 //   ellipse([70,30]) show_anchors();
 //   stroke([[0,0],[45,45]], color="red",endcap2="arrow2");
@@ -440,8 +461,9 @@ _ANCHOR_TYPES = ["intersect","hull"];
 // Figure(2D,Med,NoAxes): A supershape with "hull" anchor type:
 //   supershape(n=150,r=55, m1=4, n1=4.0,n2=16, n3=1.5, a=0.9, b=9,atype="hull") show_anchors();
 // Continues:
-//   Hull anchoring works by creating the line (or plane in 3D) that is normal to the specified anchor direction, and
-//   finding the point farthest from the center that intersects that line (or plane).
+//   Hull anchoring works by creating the line (or plane in 3D) that is normal to the specified
+//   anchor direction, and finding the point farthest from the center that intersects that line (or
+//   plane).
 // Figure(2D,Med,NoAxes): Finding the RIGHT and BACK+LEFT "hull" anchors
 //   supershape(n=128,r=55, m1=4, n1=4.0,n2=16, n3=1.5, a=0.9, b=9,atype="hull") {
 //     position(RIGHT) color_this("red")rect([1,90],anchor=LEFT);
@@ -452,28 +474,34 @@ _ANCHOR_TYPES = ["intersect","hull"];
 //        }
 //     }
 // Continues:
-//   In the example the RIGHT anchor is found when the normal line (shown in red) is tangent to the shape at two points.
-//   The anchor is then taken to be the midpoint.  The BACK+LEFT anchor occurs with a single tangent point, and the
-//   anchor point is located at the tangent point.  For circles intersection is done to the exact circle, but for other
-//   shapes these calculations are done on the point lists that defines the shape, so if you change the number of points
-//   in the list, the precise location of the anchors can change.  You can also get surprising results if your point list is badly chosen.
+//   In the example the RIGHT anchor is found when the normal line (shown in red) is tangent to the
+//   shape at two points. The anchor is then taken to be the midpoint.  The BACK+LEFT anchor occurs
+//   with a single tangent point, and the anchor point is located at the tangent point.  For circles
+//   intersection is done to the exact circle, but for other shapes these calculations are done on
+//   the point lists that defines the shape, so if you change the number of points in the list, the
+//   precise location of the anchors can change.  You can also get surprising results if your point
+//   list is badly chosen.
 // Figure(2D,Med,NoAxes): Circle anchor in blue.  The red anchor is computed to a point list of a circle with 17 segments.  
 //   circle(r=31,$fn=128) attach(TOP)anchor_arrow2d(15);
 //   region(circle(r=33,$fn=17)) {color("red")attach(TOP)anchor_arrow2d(13);}
 // Continues:
-//   The figure shows a large horizontal offset due to a poor choice of sampling for the circular shape when using the "hull" anchor type.
-//   The determination of "hull" or "intersect" anchors may depend on the location of the centerpoint used in the computation.
-//   Some of the modules allow you to change the centerpoint using a `cp=` argument.  If you need to change the centerpoint for
-//   a module that does not provide this option, you can use the generic {{region()}} module, which lets you specify a centerpoint.
-//   The default center point is the centroid, specified by "centroid".  You can also choose "mean", which gives the mean of all
-//   the data points, or "bbox", which gives the centerpoint of the bounding box for the data.  Your last option for centerpoint is to
-//   choose an arbitrary point that meets your needs.
+//   The figure shows a large horizontal offset due to a poor choice of sampling for the circular
+//   shape when using the "hull" anchor type. The determination of "hull" or "intersect" anchors may
+//   depend on the location of the centerpoint used in the computation. Some of the modules allow
+//   you to change the centerpoint using a `cp=` argument.  If you need to change the centerpoint
+//   for a module that does not provide this option, you can use the generic {{region()}} module,
+//   which lets you specify a centerpoint.
+//   The default center point is the centroid, specified by "centroid".  You can also choose "mean",
+//   which gives the mean of all the data points, or "box", which gives the centerpoint of the
+//   bounding box for the data. Your last option for centerpoint is to choose an arbitrary point
+//   that meets your needs.
 // Figure(2D,Med,NoAxes): The centerpoint for "intersect" anchors is located at the red dot
 //   region(supershape(n=128,r=55, m1=4, n1=4.0,n2=16, n3=1.5, a=0.9, b=9),atype="intersect",cp=[0,30]) show_anchors();
 //   color("red")back(30)circle(r=2,$fn=16);
 // Continues:
-//   Note that all the anchors for an object have to be determined based on one anchor type and relative to the same centerpoint.
-//   The supported anchor types for each module appear in the "Anchor Types" section of its entry.  
+//   All the anchors for an object have to be determined based on one anchor type and relative to
+//   the same centerpoint. The supported anchor types for each module appear in the "Anchor Types"
+//   section of its entry.
 
 
 
@@ -507,7 +535,7 @@ _ANCHOR_TYPES = ["intersect","hull"];
 module position(at,from)
 {
     if (is_def(from)){
-      echo("'from' argument of position() has changed to 'at' and will be removed in a future version");
+      echo("\u26A0 'from' argument of position() has changed to 'at' and will be removed in a future version.");
     }
     dummy0=assert(num_defined([at,from])==1, "\nCannot give both `at` argument and the deprectated `from` argument to position().");
     at = first_defined([at,from]);
@@ -535,8 +563,9 @@ module position(at,from)
 // Usage:
 //   PARENT() orient(anchor, [spin]) CHILDREN;
 // Description:
-//   Orients children such that their top is tilted in the direction of the specified parent anchor point. 
-//   For a step-by-step explanation of attachments, see the [Attachments Tutorial](Tutorial-Attachment-Relative-Positioning).
+//   Orients children such that their top is tilted in the direction of the specified parent anchor
+//   point. For a step-by-step explanation of attachments, see the
+//   [Attachments Tutorial](Tutorial-Attachment-Relative-Positioning).
 // Arguments:
 //   anchor = The anchor on the parent that you want to match the orientation of.
 //   spin = The spin to add to the children.  (Overrides anchor spin.)
@@ -587,35 +616,51 @@ module orient(anchor, spin) {
 // Usage:
 //   PARENT() align(anchor, [align], [inside=], [inset=], [shiftout=], [overlap=]) CHILDREN;
 // Description:
-//   Place a child on the face identified by `anchor`.  If align is not given or is CENTER
-//   then the child is centered on top of the specified face, outside the parent object.  The align parameter is a
-//   direction defining an edge or corner to align to.  The child is aligned to that edge or corner by
-//   choosing an appropriate anchor on the child.  
-//   Like {{position()}} this module never rotates the child.  If you give `anchor=RIGHT` then the child
-//   is given the LEFT anchor and placed adjacent to the parent.  You can use `orient=` or `spin=`
-//   with the child and the alignment adjusts to select the correct child anchor.  Note that if
-//   you spin the child by an amount not a multiple of 90 degrees then an edge of the child will be
-//   placed against the parent.  This module makes it easy to place children aligned flush with the edges
-//   of the parent, even after orienting them or spinning them.  In contrast {{position()}} can 
-//   do the same thing but you would have to figure out the correct child anchor, which is not always obvious.
+//   Place a child on the face identified by `anchor`.  If align is not given or is CENTER then the
+//   child is centered on top of the specified face, outside the parent object.  The align parameter
+//   is a direction defining an edge or corner to align to.  The child is aligned to that edge or
+//   corner by choosing an appropriate anchor on the child.
+//   Like {{position()}} this module never rotates the child.  If you give `anchor=RIGHT` then the
+//   child is given the LEFT anchor and placed adjacent to the parent.  You can use `orient=` or
+//   `spin=` with the child and the alignment adjusts to select the correct child anchor.
+//   If you spin the child by an amount not a multiple of 90°, then an edge of the child is
+//   placed against the parent.  This module makes it easy to place children aligned flush with the
+//   edges of the parent, even after orienting them or spinning them.  In contrast {{position()}}
+//   can do the same thing but you would have to figure out the correct child anchor, which is not
+//   always obvious.
 //   .
-//   Because `align()` works by setting the child anchor, it overrides any anchor you specify to the child:
-//   **any `anchor=` value given to the child is ignored.**
+//   Because `align()` works by setting the child anchor, it overrides any anchor you specify to the
+//   child: **any `anchor=` value given to the child is ignored.**
 //   .
 //   Several options can adjust how the child is positioned.  You can specify `inset=` to inset the
-//   aligned object from its alignment location. If you set `inside=true` then the
-//   child appears inside the parent instead of on its surface so that you can use {{diff()}} to subract it.
-//   In this case the child recieved a default "remove" tag.   The `shiftout=` option works with `inside=true` to 
-//   shift the child out by the specified distance so that the child doesn't exactly align with the parent.
+//   aligned object from its alignment location. If you set `inside=true` then the child appears
+//   inside the parent instead of on its surface so that you can use {{diff()}} to subtract it. In
+//   this case the child receives a default "remove" tag.
+//   .
+//   The overlap option and shiftout option both move the object away from its aligned position.
+//   They can be used to prevent coincident faces from creating issues in OpenSCAD by ensuring that
+//   the child fully overlaps the parent's face(s).  The `overlap` parameter defaults to the value
+//   of `$overlap`, or 0 if `$overlap` is not set.  It moves the child object in the direction of
+//   the `anchor` face when `inside=false` (sinking the child into the parent) and it moves the
+//   child in the opposite direction if `inside=true`, shifting the child outward away from the
+//   `anchor` face. The child remains exactly flush with edges it was aligned to using `align`. The
+//   `overlap` parameter is best suited to externally aligned objects (`inside=false`) where the
+//   aligned edges should remain perfectly aligned. The `shiftout` parameter shifts the child
+//   outward relative to the `anchor` face and also any aligned edges.  The direction of movement
+//   does not depend on the `inside` parameter.
+//   For an inside child this is equivalent to giving a positive overlap and negative inset value.
+//   For a child with `inside=false` it is equivalent to a negative overlap and negative inset.  The
+//   `shiftout` parameter is well suited to internal objects where `inside=true` because it shifts
+//   to overlap all coincident faces, including faces at aligned edges.
 //   .
 //   In the description above, the anchor was said to define a "face".  You can also use this module
-//   with an edge anchor, in which case a corner of the child is placed in contact with the specified
-//   edge and the align direction shifts the child to either end of the edge.  You can even give a
-//   corner as the anchor point, but in that case the only allowed alignment is CENTER.
+//   with an edge anchor, in which case a corner of the child is placed in contact with the
+//   specified edge and the align direction shifts the child to either end of the edge.  You can
+//   even give a corner as the anchor point, but in that case the only allowed alignment is CENTER.
 //   .
-//   If you give a list of anchors and/or a list of align directions then all combinations are generated.
-//   In this way align() acts like a distributor, creating multiple copies of the child.  
-//   Named anchors are not supported by `align()`.  
+//   If you give a list of anchors and/or a list of align directions then all combinations are
+//   generated. In this way align() acts like a distributor, creating multiple copies of the child.
+//   Named anchors are not supported by `align()`.
 // Arguments:
 //   anchor = parent anchor or list of parent anchors for positioning children.
 //   align = optional alignment direction or directions for aligning the children.  Default: CENTER
@@ -623,7 +668,7 @@ module orient(anchor, spin) {
 //   inside = if true, place object inside the parent instead of outside.  Default: false
 //   inset = shift the child away from the alignment edge/corner by this amount.  Default: 0
 //   shiftout = Shift an inside object outward so that it overlaps all the aligned faces.  Default: 0
-//   overlap = Amount to sink the child into the parent.  Defaults to `$overlap`, which is zero by default.
+//   overlap = Amount to sink the child into the parent (or raise child out of parent if `inside=true`).  Defaults to `$overlap`, which is zero by default.
 // Side Effects:
 //   `$anchor` set to the anchor value used for the child.
 //   `$align` set to the align value used for the child.
@@ -667,7 +712,7 @@ module orient(anchor, spin) {
 //   cyl(h=20,d=10,$fn=128)
 //     align([1,.3],TOP)
 //       color("lightblue")cuboid(5);
-// Example: Orienting the child is done in the global coordinate system (as usual) not in the parent coordinate system.  Note that the blue prismoid is not lined up with the parent face.  (To place the child on the face use {{attach()}}.
+// Example: Orienting the child is done in the global coordinate system (as usual) not in the parent coordinate system. Note that the blue prismoid is not lined up with the parent face. (To place the child on the face use {{attach()}}.
 //   prismoid(50,30,25)
 //     align(RIGHT)
 //      color("lightblue")prismoid([10,5],[7,4],height=4,orient=RIGHT);
@@ -696,12 +741,17 @@ module orient(anchor, spin) {
 //     align(TOP+BACK,[RIGHT,CTR,LEFT],overlap=2)
 //       color("lightblue")cuboid(4);
 
-module align(anchor,align=CENTER,inside=false,inset=0,shiftout=0,overlap)
+module align(anchor,align=CENTER,_named, inside=false,inset=0,shiftout=0,overlap)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     req_children($children);
-    overlap = (overlap!=undef)? overlap : $overlap;
+    overlap = (inside?-1:1)*((overlap!=undef)? overlap : $overlap);
     dummy1=assert($parent_geom != undef, "\nNo object to align to.")
-           assert(is_undef($attach_to), "\nCannot use align() as a child of attach().");
+           assert(is_undef($attach_to), "\nCannot use align() as a child of attach().")
+           assert(is_finite(overlap), str("\noverlap must be a finite number but is ",overlap));
+    if (_is_shown() && inside && overlap!=0 && (is_undef($align_msg) || $align_msg))
+      echo("\u26A0 Warning: overlap passed to align() with inside=true; handling has changed (May 2026): positive overlap moves child outward (change in sign). Set $align_msg=false to hide this message");
+
     anchor = is_vector(anchor) ? [anchor] : anchor;
     align = is_vector(align) ? [align] : align;
     two_d = _attach_geom_2d($parent_geom);
@@ -726,7 +776,8 @@ module align(anchor,align=CENTER,inside=false,inset=0,shiftout=0,overlap)
           dummy=assert(all_zero(v_mul(thisedge,thisface)),
                        str("\nalign (",thisedge,") cannot include component parallel to anchor ",thisface,"."));
           thisface_anch = _find_anchor(thisface, $parent_geom);
-          inset_dir = two_d ? -thisface
+          face_dir = two_d ? point2d(thisface_anch[2]) : thisface_anch[2];
+          inset_dir = two_d ? unit(thisface_anch[1]-_find_anchor(thisface+thisedge, $parent_geom)[1], [0,0])
                     : unit(thisface_anch[1]-_find_anchor([thisedge.x,0,0]+thisface, $parent_geom)[1],CTR)
                        +unit(thisface_anch[1]-_find_anchor([0,thisedge.y,0]+thisface, $parent_geom)[1],CTR)
                        +unit(thisface_anch[1]-_find_anchor([0,0,thisedge.z]+thisface, $parent_geom)[1],CTR);
@@ -736,8 +787,8 @@ module align(anchor,align=CENTER,inside=false,inset=0,shiftout=0,overlap)
           $attach_anchor=list_set(pos_anch,2,UP);
           translate(pos_anch[1]
                     +inset*inset_dir
-                    +shiftout*(thisface_anch[2]-inset_dir)
-                    -overlap*thisface_anch[2])
+                    +shiftout*(face_dir-inset_dir)
+                    -overlap*face_dir)
               default_tag("remove",inside) children();                  
         }
     }
@@ -748,10 +799,12 @@ function _quant_anch(x) = approx(x,0) ? 0 : sign(x);
 
 // Make arbitrary anchor legal for a given geometry
 function _make_anchor_legal(anchor,geom) =
-   in_list(geom[0], ["prismoid","trapezoid"]) ? [for(v=anchor) _quant_anch(v)]
- : in_list(geom[0], ["conoid", "extrusion_extent"]) ? [anchor.x,anchor.y, _quant_anch(anchor.z)]
- : anchor;
-    
+    is_string(anchor) ? anchor
+  : in_list(geom[0], ["prismoid","trapezoid"]) ? [for(v=anchor) _quant_anch(v)]
+  : in_list(geom[0], ["conoid", "extrusion_extent"]) ? [anchor.x,anchor.y, _quant_anch(point3d(anchor).z)]
+  : anchor;
+
+  
 
 
 // Module: attach()
@@ -763,76 +816,83 @@ function _make_anchor_legal(anchor,geom) =
 //   PARENT() attach(parent, child, [align=], [spin=], [overlap=], [inside=], [inset=], [shiftout=]) CHILDREN;
 //   PARENT() attach(parent, [overlap=], [spin=]) CHILDREN;
 // Description:
-//   Attaches children to a parent object at an anchor point or points, oriented in the anchor direction.
-//   This module differs from {{position()}} and {{align()}} in that it rotates the children to
-//   the anchor direction, which generally means it places the children on the surface of a parent.
-//   There are two modes of operation, parent anchor (single argument) and parent-child anchor (double argument).
+//   Attaches children to a parent object at an anchor point or points, oriented in the anchor
+//   direction. This module differs from {{position()}} and {{align()}} in that it rotates the
+//   children to the anchor direction, which generally means it places the children on the surface
+//   of a parent. There are two modes of operation, parent anchor (single argument) and parent-child
+//   anchor (double argument).
 //   In most cases you should use the parent-child (double argument) version of `attach()`.  
 //   .
-//   The parent-child anchor (double argument) version is usually easier to use, and it is more powerful because it supports
-//   alignment.  You provide an anchor on the parent (`parent`) and an anchor on the child (`child`).
-//   This module connects the `child` anchor on the child to the `parent` anchor on the parent.  
-//   Imagine pointing the parent and child anchor arrows at each other and pushing the objects
-//   together until they meet at the anchor point.  The most basic case
-//   is `attach(TOP,BOT)`, which puts the bottom of the child onto the top of the parent.  If you
-//   do `attach(RIGHT,BOT)` this puts the bottom of the child onto the right anchor of the parent.
+//   The parent-child anchor (double argument) version is usually easier to use, and it is more
+//   powerful because it supports alignment.  You provide an anchor on the parent (`parent`) and an
+//   anchor on the child (`child`). This module connects the `child` anchor on the child to the
+//   `parent` anchor on the parent. Imagine pointing the parent and child anchor arrows at each
+//   other and pushing the objects together until they meet at the anchor point.  The most basic
+//   case is `attach(TOP,BOT)`, which puts the bottom of the child onto the top of the parent.  If
+//   you do `attach(RIGHT,BOT)` this puts the bottom of the child onto the right anchor of the
+//   parent.
 //   When an object is attached to the top or bottom, its BACK direction remains pointing BACK.
-//   When an object is attached to one of the other anchors its FRONT is pointed DOWN and its
-//   BACK pointed UP.  You can change this using the `spin=` argument to attach().  Note that this spin
-//   rotates around the attachment vector and is not the same as the spin argument to the child, which
-//   will usually rotate around some other direction that may be hard to predict.  For 2D objects you cannot
-//   give spin because it is not possible to spin around the attachment vector; spinning the object around the Z axis
-//   would change the child orientation so that the anchors are no longer parallel.  Furthermore, any spin
-//   parameter you give to the child is ignored so that the attachment condition of parallel anchors is preserved.  
+//   When an object is attached to one of the other anchors its FRONT is pointed DOWN and its BACK
+//   pointed UP.  You can change this using the `spin=` argument to attach(). This spin rotates
+//   around the attachment vector and is not the same as the spin argument to the child, which
+//   usually rotates around some other axis that may be hard to predict.
+//   For 2D objects you cannot give the `spin=` argument to attach() because this breaks the anchor
+//   alignment that attach() creates. (You can,  however, still give `spin=` to the child, which
+//   misaligns the anchors produe by the attachment.)
 //   .
-//   As with {{align()}} you can use the `align=` parameter to align the child to an edge or corner of the
-//   face where that child is attached.  For example, `attach(TOP,BOT,align=RIGHT)` would stand the child
-//   up on the top while aligning it with the right edge of the top face, and `attach(RIGHT,BOT,align=TOP)`, which
-//   stand the object on the right face while aligning with the top edge.  If you apply spin using the
-//   argument to `attach()`, then it is taken into account for the alignment. However, if you apply spin with
-//   a parameter to the child, it is **not** taken into account.  The special spin value "align"
-//   spins the child so that the child's BACK direction is pointed toward the aligned edge on the parent. 
-//   Note that spin is not permitted for
-//   2D objects because it would change the child orientation so that the anchors are no longer parallel.  
-//   When you use `align=` you can also adjust the position using `inset=`, which shifts the child
-//   away from the edge or corner it is aligned to.
+//   As with {{align()}} you can use the `align=` parameter to align the child to an edge or corner
+//   of the face where that child is attached.  For example, `attach(TOP,BOT,align=RIGHT)` stands
+//   the child up on the top while aligning it with the right edge of the top face, and
+//   `attach(RIGHT,BOT,align=TOP)` stands the object on the right face while aligning with the top
+//   edge.  If you apply spin using the argument to `attach()`, then it is taken into account for
+//   the alignment. However, if you apply spin as a parameter to the child, it is **not** taken into
+//   account.  The special spin value "align" spins the child so that the child's BACK direction is
+//   pointed toward the aligned edge on the parent. When you use `align=` you can also adjust the
+//   position using `inset=`, which shifts the child inward away from the edge or corner it is
+//   aligned to.  The `inset=` parameter is not permitted without `align=`.
 //   .
-//   The concept of alignment doesn't always make sense for objects without corners, such as spheres or cylinders.
-//   In same cases, the alignments using such children may look odd because the alignment computation tries to
-//   place a non-existent corner somewhere.  Because attach() doesn't have in formation about the child when
-//   it runs, it cannot handle curved shapes differently from cubes, so this behavior cannot be changed.  
+//   The concept of alignment doesn't always make sense for objects without corners, such as spheres
+//   or cylinders. In same cases, the alignments using such children may look odd because the
+//   alignment computation tries to place a non-existent corner somewhere.  Because attach() doesn't
+//   have in formation about the child when it runs, it cannot handle curved shapes differently from
+//   cubes, so this behavior cannot be changed.
 //   .
-//   If you give `inside=true` then the anchor arrows are lined up so they point the same direction and
-//   the child object is located inside the parent.  In this case a default "remove" tag is applied to
-//   the children.  
+//   Because the attachment process forces an orientation and anchor point for the child, it
+//   overrides any such specifications you give to the child:  **both `anchor=` and `orient=` given
+//   to the child are ignored** with the **double argument** version of `attach()`.  As noted above,
+//   you can give `spin=` to the child but using the `spin=` parameter to `attach()` is more likely
+//   to be useful.
 //   .
-//   Because the attachment process forces an orientation and anchor point for the child, it overrides
-//   any such specifications you give to the child:  **both `anchor=` and `orient=` given to the child are
-//   ignored** with the **double argument** version of `attach()`.  As noted above, you can give `spin=` to the
-//   child but using the `spin=` parameter to `attach()` is more likely to be useful.
+//   If you give `inside=true` then the anchor arrows are lined up so they point the same direction
+//   and the child object is located inside the parent.  In this case a default "remove" tag is
+//   applied to the children.
 //   .
-//   You can overlap attached children into the parent by giving the `$overlap` value,
-//   which is 0 by default, or by the `overlap=` argument.    This is to prevent OpenSCAD
-//   from making non-manifold objects.  You can define `$overlap=` as an argument in a parent
-//   module to set the default for all attachments to it.  When you give `inside=true`, a positive overlap
-//   value shifts the child object outward.
+//   The overlap option and shiftout option both move the object away from its aligned position.
+//   They can be used to prevent coincident faces from creating issues in OpenSCAD by ensuring that
+//   the child fully overlaps the parent's face(s). The `overlap` parameter defaults to the value of
+//   `$overlap`, or 0 if `$overlap` is not set. It moves the child object in the direction of the
+//   `parent` face when `inside=false` (sinking the child into the parent) and it moves the child in
+//   the opposite direction if `inside=true`, shifting the child outward away from the `parent`
+//   face. The child remains exactly flush with edges it was aligned to using `align=`. The
+//   `overlap` parameter is best suited to externally attached objects (`inside=false`) where the
+//   aligned edges should remain perfectly aligned.  The `shiftout` parameter shifts the child
+//   outward relative to the `parent` face and also any aligned edges. The direction of movement
+//   does not depend on the `inside` parameter. For an inside child this is equivalent to giving a
+//   positive overlap and negative inset value. For a child with `inside=false` it is equivalent to
+//   a negative overlap and negative inset. The `shiftout` parameter is well suited to internal
+//   objects where `inside=true` because it shifts to overlap all coincident faces, including faces
+//   at aligned edges.
 //   .
-//   If you specify an `inset=` value then the child is shifted away from any edges it is aligned to, toward the middle
-//   of the parent.  The `shiftout=` parameter is intended to simplify differences with aligned objects
-//   placed inside the parent.  It shifts the child outward along every direction where it is aligned with
-//   the parent.  For an inside child this is equivalent to giving a positive overlap and negative inset value.
-//   For a child with `inside=false` it is equivalent to a negative overlap and negative inset.  
+//   The single parameter version of `attach()` is rarely needed; to use it, you give only the
+//   `parent` anchor.  The `align` direction is not permitted.  In this case the child is placed at
+//   the specified parent anchor point and rotated to the anchor direction.  For example,
+//   `attach(TOP) cuboid(2);` places a small cube **with its center** located at the TOP anchor of
+//   the parent, so just half the cube projects from the parent.  If you want the cube sitting on
+//   the parent you need to anchor the cube to its bottom: `attach(TOP) cuboid(2,anchor=BOT);`.
 //   .
-//   The single parameter version of `attach()` is rarely needed; to use it, you give only the `parent` anchor.  The `align` direction
-//   is not permitted.  In this case the child is placed at the specified parent anchor point
-//   and rotated to the anchor direction.  For example, `attach(TOP) cuboid(2);` places a small
-//   cube **with its center** located at the TOP anchor of the parent, so just half the cube projects
-//   from the parent.  If you want the cube sitting on the parent you need to anchor the cube to its bottom:
-//   `attach(TOP) cuboid(2,anchor=BOT);`.
-//   .
-//   The **single argument** version of `attach()` **respects `anchor=` and `orient=` given to the child.**
-//   These options will probably be necessary, in fact, to get the child correctly positioned.  Note that
-//   giving `spin=` to `attach()` in this case is the same as applying `zrot()` to the child. 
+//   The **single argument** version of `attach()` **respects `anchor=` and `orient=` given to the
+//   child.** These options are probably necessary, in fact, to get the child correctly positioned.
+//   Giving `spin=` to `attach()` in this case is the same as applying `zrot()` to the child.
 //   .
 //   For a step-by-step explanation of attachments, see the [Attachments Tutorial](Tutorial-Attachment-Relative-Positioning).
 // Arguments:
@@ -841,10 +901,10 @@ function _make_anchor_legal(anchor,geom) =
 //   ---
 //   align = If `child` is given you can specify alignment or list of alistnments to shift the child to an edge or corner of the parent. 
 //   inset = Shift aligned children away from their alignment edge/corner by this amount.  Default: 0
-//   overlap = Amount to sink child into the parent.  Equivalent to `down(X)` after the attach.  This defaults to the value in `$overlap`, which is `0` by default.
+//   overlap = Amount to sink child into the parent (or raise child out of parent if `inside=true`).  Equivalent to `down(X)` after the attach (or `up(X)` if `inside=true`).  This defaults to the value in `$overlap`, which is `0` by default.
 //   inside = If `child` is given you can set `inside=true` to attach the child to the inside of the parent for diff() operations.  Default: false
 //   shiftout = Shift an inside object outward so that it overlaps all the aligned faces.  Default: 0
-//   spin = Amount to rotate the parent around the axis of the parent anchor.  Can set to "align" to align the child's BACK with the parent aligned edge.  (Permitted only in 3D.)
+//   spin = Angle to rotate the child around the axis of the parent anchor.  Can set to "align" to align the child's BACK with the parent aligned edge.  (Permitted only in 3D.)
 // Side Effects:
 //   `$anchor` set to the parent anchor value used for the child.
 //   `$align` set to the align value used for the child.  
@@ -904,7 +964,7 @@ function _make_anchor_legal(anchor,geom) =
 //     attach(RIGHT+FRONT, TOP, inside=true) cuboid([10,3,5]);
 //     attach(RIGHT+FRONT, TOP, inside=true, align=TOP,shiftout=.01) cuboid([5,1,2]);  
 //   }
-// Example: Attaching a 3d edge mask.  Simple 2d masks can be done using {{edge_profile()}} but this mask varies along its length.
+// Example: Attaching a 3d edge mask.  Simple 2d masks can be done using {{edge_profile()}} but this mask varies along its length. In order to correctly position the anchors on the mask we can use `offset=` when creating it with attachable().  
 //   module wavy_edge(length,cycles, r, steps, n)
 //   {
 //     rmin = is_vector(r) ? r[0] : 0.01;
@@ -917,7 +977,7 @@ function _make_anchor_legal(anchor,geom) =
 //                                  arc(corner=path2d([BACK,CTR,RIGHT]), n=n, r=r)),
 //                           z/steps*length-length/2)
 //               ];
-//     attachable([rmax,rmax,length]){
+//     attachable(size=[rmax,rmax,length], offset=[rmax/2,rmax/2,0]){
 //         skin(layers,slices=0);
 //         children();
 //     }  
@@ -928,8 +988,9 @@ function _make_anchor_legal(anchor,geom) =
 //       wavy_edge(length=25.1,cycles=1.4,r=4,steps=24,n=15); 
 
 
-module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0, inside=false, from, to)
+module attach(parent, child, _named, overlap, align, spin=0, norot, inset=0, shiftout=0, inside=false, from, to)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     dummy3=
       assert(num_defined([to,child])<2, "\nCannot combine deprecated 'to' argument with 'child' parameter.")
       assert(num_defined([from,parent])<2, "\nCannot combine deprecated 'from' argument with 'parent' parameter.")
@@ -940,11 +1001,11 @@ module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0,
     removetag = inside;
     inside = $anchor_inside ? !inside : inside;
     if (is_def(to))
-      echo("The 'to' option to attach() is deprecated and will be removed in the future.  Use 'child' instead.");
+      echo("\uA26A0 The 'to' option to attach() is deprecated and will be removed in the future. Use 'child' instead.");
     if (is_def(from))
-      echo("The 'from' option to attach(0 is deprecated and will be removed in the future.  Use 'parent' instead");
+      echo("\uA26A0 The 'from' option to attach() is deprecated and will be removed in the future. Use 'parent' instead");
     if (norot)
-      echo("The 'norot' option to attach() is deprecated and will be removed in the future.  Use position() instead.");
+      echo("\uA26A0 The 'norot' option to attach() is deprecated and will be removed in the future. Use position() instead.");
     req_children($children);
     
     dummy=assert($parent_geom != undef, "\nNo object to attach to!")
@@ -956,7 +1017,7 @@ module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0,
     basegeom = $parent_geom[0]=="conoid" ? attach_geom(r=2,h=2,axis=$parent_geom[5])
              : $parent_geom[0]=="prismoid" ? attach_geom(size=[2,2,2],axis=$parent_geom[4])
              : attach_geom(size=[2,2,2]);
-    childgeom = attach_geom([2,2,2]);
+    childgeom = attach_geom(size=[2,2,2]);
     child_abstract_anchor = is_vector(child) && !two_d ? _find_anchor(_make_anchor_legal(child,childgeom), childgeom) : undef;
     overlap = (overlap!=undef)? overlap : $overlap;
     parent = first_defined([parent,from]);
@@ -1056,8 +1117,6 @@ module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0,
                                 * rot(from=parent_abstract_anchor[2],to=UP)
                                 * rot(v=anchor,-spin),
                               align);
-
-            
             spinaxis = two_d? UP : anchor_dir;
             olap = - overlap * reference - inset*inset_dir + shiftout * (inset_dir + factor*reference*($anchor_inside?-1:1));
             if (norot || (approx(anchor_dir,reference) && anchor_spin==0)) 
@@ -1073,22 +1132,27 @@ module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0,
 }
 
 
-
 // Module: attach_part()
 // Synopsis: Select a named attachable part for subsequent attachment operations
 // Topics: Attachment
 // See Also: attach(), align(), attachable(), define_part(), parent_part()
 // Usage:
-//   PARENT() attach_part(name) CHILDREN;
+//   PARENT() attach_part(name, [ind]) CHILDREN;
 // Description:
 //   Most attachable objects have a single geometry defined that is used by the attachment commands,
-//   but some objects also define attachable parts.  This module selects 
-//   an attachable part using a name defined by the parent object.  Any operations
-//   that use the parent geometry such as {{attach()}}, {{align()}}, {{position()}} or {{parent()}}
-//   references the geometry for the specified part.  This allows you to access the inner wall
-//   of tubes, for example.  Note that you cannot call `attach_part()` as a child of another `attach_part()`.  
+//   but some objects also define attachable parts. This module selects an attachable part using a
+//   name defined by the parent object.  Any operations that use the parent geometry such as
+//   {{attach()}}, {{align()}}, {{position()}} or {{parent()}} references the geometry for the
+//   specified part.  This allows you to access the inner wall of tubes, for example. You cannot
+//   call `attach_part()` as a child of another `attach_part()`.
+//   .
+//   If you select a compound part then you can also provide an index to select the desired
+//   component of that part.  The index wraps around in both directions so for example, -1 gives the
+//   last component, and the selection cannot fail due to being out of bounds.  The default index is
+//   zero.   The `ind` parameter has no effect on simple parts.
 // Arguments:
-//   name = name of part to use for subsequent attachments.  
+//   name = name of part to use for subsequent attachments.
+//   ind = index for use with compount parts.  Default: 0
 // Example: This example shows attaching the light blue cube normally, on the outside of the tube, and the pink cube using the "inside" attachment part.  
 //   tube(ir1=10,ir2=20,h=20, wall=3){
 //     color("lightblue")attach(RIGHT,BOT) cuboid(4);
@@ -1097,19 +1161,27 @@ module attach(parent, child, overlap, align, spin=0, norot, inset=0, shiftout=0,
 //        attach(BACK,BOT) cuboid(4);
 //   }  
 
-module attach_part(name)
+module attach_part(name, ind=0)
 {
   req_children($children);
-  dummy=assert(!is_undef($parent_parts), "\nParent does not exist or does not have any parts.");
-  ind = search([name], $parent_parts, 1,0)[0];
-  dummy2 = assert(ind!=[], str("\nParent does not have a part named \"",name,"\"."));
-  $parent_geom = $parent_parts[ind][1];
-  $anchor_inside = $parent_parts[ind][2];
-  T = $parent_parts[ind][3];
+  part = _get_part(name,ind);
+  $parent_geom = part[0];
+  $parent_size = _attach_geom_size(part[0]);
+  $anchor_inside = part[1];
+  T = part[2];
   $parent_parts = [];
   multmatrix(T)
     children();
 }
+
+
+function _get_part(name, ind) =
+   assert(!is_undef($parent_parts), "\nParent does not exist or does not have any parts.")
+   let(
+        pind = search([name], $parent_parts, 1,0)[0]
+   )
+   assert(pind!=[], str("\nParent does not have a part named \"",name,"\"."))
+   select($parent_parts[pind][1],ind);
 
  
 // Section: Tagging
@@ -1121,10 +1193,10 @@ module attach_part(name)
 // Usage:
 //   PARENT() tag(tag) CHILDREN;
 // Description:
-//   Assigns the specified tag to all of the children. Note that if you want
-//   to apply a tag to non-tag-aware objects you need to use {{force_tag()}} instead.
-//   This works by setting the `$tag` variable, but it provides extra error checking and
-//   handling of scopes.  You may set `$tag` directly yourself, but this is not recommended.
+//   Assigns the specified tag to all of the children. Note that if you want to apply a tag to
+//   non-tag-aware objects you need to use {{force_tag()}} instead. This works by setting the `$tag`
+//   variable, but it provides extra error checking and handling of scopes.  You may set `$tag`
+//   directly yourself, but this is not recommended.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
@@ -1158,7 +1230,7 @@ module tag(tag)
 // Topics: Attachments
 // See Also: tag(), force_tag(), recolor(), hide(), show_only(), diff(), intersect()
 // Usage:
-//   PARENT() tag(tag) CHILDREN;
+//   PARENT() tag_this(tag) CHILDREN;
 // Description:
 //   Assigns the specified tag to the children at the current level only, with tags reverting to
 //   the previous tag in force for deeper descendents.  This works using `$tag` and `$save_tag`.  
@@ -1193,12 +1265,12 @@ module tag_this(tag)
 // Usage:
 //   PARENT() force_tag([tag]) CHILDREN;
 // Description:
-//   You use this module when you want to make a non-attachable or non-BOSL2 module respect tags.
-//   It applies to its children the tag specified (or the tag currently in force if you don't specify a tag),
-//   making a final determination about whether to show or hide the children.
+//   You use this module when you want to make a non-attachable or non-BOSL2 module respect tags. It
+//   applies to its children the tag specified (or the tag currently in force if you don't specify a
+//   tag), making a final determination about whether to show or hide the children.
 //   This means that tagging is ignored in children's children.
-//   This module is specifically provided for operating on children that are not tag aware such as modules
-//   that don't use {{attachable()}} or built in modules such as
+//   This module is specifically provided for operating on children that are not tag aware such as
+//   modules that don't use {{attachable()}} or built in modules such as
 //   - `polygon()`
 //   - `projection()`
 //   - `polyhedron()`  (or use {{vnf_polyhedron()}})
@@ -1210,12 +1282,12 @@ module tag_this(tag)
 //   - `intersection()`
 //   - `hull()`
 //   .
-//   When you use tag-based modules like {{diff()}} with a non-attachable module, the result may be puzzling.
-//   Any time a test occurs for display of child(), that test will succeed.  This means that when diff() checks
-//   to see if it should show a module, it shows the module, and when diff() checks to see if it should subtract the module,
-//   it subtracts the module.  The result appears as a hole, possibly with zero-thickness edges or faces. To
-//   get the correct behavior, every non-attachable module needs an invocation of `force_tag()`, even ones
-//   that are not tagged.
+//   When you use tag-based modules like {{diff()}} with a non-attachable module, the result may be
+//   puzzling. Any time a test occurs for display of child(), that test succeeds.  This means that
+//   when diff() checks to see if it should show a module, it shows the module, and when diff()
+//   checks to see if it should subtract the module, it subtracts the module.  The result appears as
+//   a hole, possibly with zero-thickness edges or faces. To get the correct behavior, every
+//   non-attachable module needs an invocation of `force_tag()`, even ones that are not tagged.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
@@ -1240,7 +1312,7 @@ module force_tag(tag)
 {
     req_children($children);
     check1=assert(is_undef(tag) || is_string(tag),"\n'tag' must be a string.");
-    $tag = str($tag_prefix,default(tag,$tag));
+    $tag = is_undef(tag) ? $tag : str($tag_prefix,tag);
     assert(undef==str_find($tag," "),str("\nTag string \"",$tag,"\" contains a space, which is not allowed."));
     if(_is_shown())
       show_all()
@@ -1250,24 +1322,25 @@ module force_tag(tag)
 
 
 // Module: default_tag()
-// Synopsis: Sets a default tag for all children.
+// Synopsis: Conditionally set a default tag for all children.
 // Topics: Attachments
 // See Also: force_tag(), recolor(), hide(), show_only(), diff(), intersect()
 // Usage:
-//   PARENT() default_tag(tag) CHILDREN;
+//   PARENT() default_tag(tag, [do_tag]) CHILDREN;
 // Description:
-//   Sets a default tag for all of the children.  This is intended to be used to set a tag for a whole module
-//   that is then used outside the module, such as setting the tag to "remove" for easy operation with {{diff()}}.
-//   The default_tag() module sets the `$tag` variable only if it is not already
-//   set so you can have a module set a default tag of "remove" but that tag can be overridden by a {{tag()}}
-//   in force from a parent.  If you use {{tag()}}, it overrides any previously
-//   specified tag from a parent, which can be confusing to a user trying to change the tag on a module.
-//   The `do_tag` parameter allows you to apply a default tag conditionally without having to repeat the children.  
+//   Sets a default tag for all of the children.  This is intended to be used to set a tag for a
+//   whole module that is then used outside the module, such as setting the tag to "remove" for easy
+//   operation with {{diff()}}.
+//   The default_tag() module sets the `$tag` variable only if it is not already set so you can have
+//   a module set a default tag of "remove" but that tag can be overridden by a {{tag()}} in force
+//   from a parent.  If you use {{tag()}}, it overrides any previously specified tag from a parent,
+//   which can be confusing to a user trying to change the tag on a module. The `do_tag` parameter
+//   allows you to apply a default tag conditionally without having to repeat the children.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
 //   tag = tag string, which must not contain any spaces.
-//   do_tag = if false do not set the tag.  
+//   do_tag = if false do not set the tag.  Default: true
 // Side Effects:
 //   Sets `$tag` to the tag you specify, possibly with a scope prefix.
 // Example(3D):  The module thing() is defined with {{tag()}} and the user applied tag of "keep_it" is ignored, leaving the user puzzled.
@@ -1299,11 +1372,12 @@ module default_tag(tag,do_tag=true)
 //   tag_scope([scope]) CHILDREN;
 // Description:
 //   Creates a tag scope with locally altered tag names to avoid tag name conflict with other code.
-//   This is necessary when writing modules because the module's caller might happen to use the same tags.
-//   Note that if you directly set the `$tag` variable, then tag scoping will not work correctly.
-//   Usually you would to use tag_scope in the first child of {{attachable()}} to isolate the geometry
-//   of your attachable object.  If you put it **outside** the {{attachable()}} call, then it
-//   sets a scope that also applies to the children passed to your attachable object, which is probably not what you want.  
+//   This is necessary when writing modules because the module's caller might happen to use the same
+//   tags. Note that if you directly set the `$tag` variable, then tag scoping cannot work
+//   correctly. Usually you would to use tag_scope in the first child of {{attachable()}} to isolate
+//   the geometry of your attachable object.  If you put it **outside** the {{attachable()}} call,
+//   then it sets a scope that also applies to the children passed to your attachable object, which
+//   is probably not what you want.
 // Side Effects:
 //   `$tag_prefix` is set to the value of `scope=` if given, otherwise is set to a random string.
 // Example(3D,NoAxes): In this example, tag_scope() is required for things to work correctly. 
@@ -1398,9 +1472,9 @@ module tag_scope(scope){
 // Usage:
 //   diff([remove], [keep]) PARENT() CHILDREN;
 // Description:
-//   Performs a differencing operation using tags to control what happens.  This is specifically intended to
-//   address the situation where you want differences between a parent and child object, something
-//   that is impossible with the native difference() module.
+//   Performs a differencing operation using tags to control what happens.  This is specifically
+//   intended to address the situation where you want differences between a parent and child object,
+//   something that is impossible with the native difference() module.
 //   The children to diff are grouped into three categories, regardless of nesting level.
 //   The `remove` argument is a space delimited list of tags specifying objects to
 //   subtract.  The `keep` argument is a similar list of tags giving objects to be kept.
@@ -1410,12 +1484,12 @@ module tag_scope(scope){
 //   Attachable objects should be tagged using {{tag()}}
 //   and non-attachable objects with {{force_tag()}}.
 //   .
-//   Remember when using tagged operations with that the operations don't happen in hierarchical order, since
-//   the point of tags is to break the hierarchy.  If you tag an object with a keep tag, nothing will be
-//   subtracted from it, no matter where it appears because kept objects are unioned in at the end.
-//   If you want a child of an object tagged with a remove tag to stay in the model it may be
-//   better to give it a tag that is not a remove tag or a keep tag.  Such an object *will* be subject to
-//   subtractions from other remove-tagged objects.
+//   Remember when using tagged operations with that the operations don't happen in hierarchical
+//   order, since the point of tags is to break the hierarchy.  If you tag an object with a keep
+//   tag, nothing is subtracted from it, no matter where it appears because kept objects are unioned
+//   in at the end. If you want a child of an object tagged with a remove tag to stay in the model
+//   it may be better to give it a tag that is not a remove tag or a keep tag.  Such an object *is*
+//   subject to subtractions from other remove-tagged objects.
 //   .
 //   Note that `diff()` invokes its children three times.
 //   .
@@ -1490,7 +1564,7 @@ module tag_scope(scope){
 //           }
 //       }
 //   }
-// Example: This example shows deep nesting, where all the differences cross levels.  Unlike the preceding example, each cylinder is positioned relative to its parent.  Note that it suffices to use two remove tags, alternating between them at each level.
+// Example: This example shows deep nesting, where all the differences cross levels.  Unlike the preceding example, each cylinder is positioned relative to its parent. It suffices to use two remove tags, alternating between them at each level.
 //   $fn=32;
 //   diff("remA")
 //     cyl(r=9, h=6)
@@ -1519,7 +1593,7 @@ module tag_scope(scope){
 //                 right(20)
 //                   circle(5);
 //       }
-// Example: Here is another example where two children are intersected using the native intersection operator, and then tagged with {{force_tag()}}.  Note that because the children are at the same level, you don't need to use a tagged operator for their intersection.
+// Example: Here is another example where two children are intersected using the native intersection operator, and then tagged with {{force_tag()}}. Because the children are at the same level, you don't need to use a tagged operator for their intersection.
 //  $fn=32;
 //  diff()
 //    cuboid(10){
@@ -1547,7 +1621,7 @@ module tag_scope(scope){
 //         tag("keep") position(RIGHT)cyl(r=8,h=12);
 //         tag("fullkeep")cyl(r=1,h=12);
 //     }
-// Example: In this complex example we form an intersection, subtract an object, and keep some objects.  Note that for the small cylinders on either side, marking them as "keep" or removing their tag gives the same effect.  This is because without a tag they become part of the intersection and the result ends up the same.  For the two cylinders at the back, however, the result is different.  With "keep" the cylinder on the left appears whole, but without it, the cylinder at the back right is subject to intersection.
+// Example: In this complex example we form an intersection, subtract an object, and keep some objects. For the small cylinders on either side, marking them as "keep" or removing their tag gives the same effect.  This is because without a tag they become part of the intersection and the result ends up the same.  For the two cylinders at the back, however, the result is different.  With "keep" the cylinder on the left appears whole, but without it, the cylinder at the back right is subject to intersection.
 //   $fn=64;
 //   diff()
 //     intersect(keep="remove keep")
@@ -1589,11 +1663,12 @@ module diff(remove="remove", keep="keep")
 // Usage:
 //   tag_diff([tag], [remove], [keep]) PARENT() CHILDREN;
 // Description:
-//   Perform a differencing operation in the manner of {{diff()}} using tags to control what happens,
-//   and then tag the resulting difference object with the specified tag.  This forces the specified
-//   tag to be resolved at the level of the difference operation.  In most cases, this is not necessary,
-//   but if you have kept objects and want to operate on this difference object as a whole object using
-//   more tag operations, you will probably not get the results you want if you simply use {{tag()}}.
+//   Perform a differencing operation in the manner of {{diff()}} using tags to control what
+//   happens, and then tag the resulting difference object with the specified tag.  This forces the
+//   specified tag to be resolved at the level of the difference operation. In most cases, this is
+//   not necessary, but if you have kept objects and want to operate on this difference object as a
+//   whole object using more tag operations, you may not get the results you want if you simply use
+//   {{tag()}}.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
@@ -1660,18 +1735,15 @@ module tag_diff(tag="",remove="remove", keep="keep")
 // Usage:
 //   intersect([intersect], [keep]) PARENT() CHILDREN;
 // Description:
-//   Performs an intersection operation on its children, using tags to
-//   determine what happens.  This is specifically intended to address
-//   the situation where you want intersections involving a parent and
-//   child object, something that is impossible with the native
-//   intersection() module.  This module treats the children in three
-//   groups: objects matching the tags listed in `intersect`, objects
-//   matching tags listed in `keep`, and the remaining objects that
-//   don't match any of the listed tags.  The intersection is computed
-//   between the union of the `intersect` tagged objects and union of the objects that don't
-//   match any of the listed tags.  Finally the objects listed in `keep` are
-//   unioned with the result.  Attachable objects should be tagged using {{tag()}}
-//   and non-attachable objects with {{force_tag()}}.
+//   Performs an intersection operation on its children, using tags to determine what happens. This
+//   is specifically intended to address the situation where you want intersections involving a
+//   parent and child object, something that is impossible with the native intersection() module.
+//   This module treats the children in three groups: objects matching the tags listed in
+//   `intersect`, objects matching tags listed in `keep`, and the remaining objects that don't match
+//   any of the listed tags. The intersection is computed between the union of the `intersect`
+//   tagged objects and union of the objects that don't match any of the listed tags. Finally the
+//   objects listed in `keep` are unioned with the result. Attachable objects should be tagged using
+//   {{tag()}} and non-attachable objects with {{force_tag()}}.
 //   .
 //   Note that `intersect()` invokes its children three times.
 //   .
@@ -1694,7 +1766,7 @@ module tag_diff(tag="",remove="remove", keep="keep")
 //         tag("keep") position(RIGHT)cyl(r=8,h=12);
 //         tag("fullkeep")cyl(r=1,h=12);
 //     }
-// Example: In this complex example we form an intersection, subtract an object, and keep some objects.  Note that for the small cylinders on either side, marking them as "keep" or removing their tag gives the same effect.  This is because without a tag they become part of the intersection and the result ends up the same.  For the two cylinders at the back, however, the result is different.  With "keep" the cylinder on the left appears whole, but without it, the cylinder at the back right is subject to intersection.
+// Example: In this complex example we form an intersection, subtract an object, and keep some objects. For the small cylinders on either side, marking them as "keep" or removing their tag gives the same effect.  This is because without a tag they become part of the intersection and the result ends up the same.  For the two cylinders at the back, however, the result is different.  With "keep" the cylinder on the left appears whole, but without it, the cylinder at the back right is subject to intersection.
 //   $fn=64;
 //   diff()
 //     intersect(keep="remove keep")
@@ -1732,11 +1804,12 @@ module intersect(intersect="intersect",keep="keep")
 // Usage:
 //   tag_intersect([tag], [intersect], [keep]) PARENT() CHILDREN;
 // Description:
-//   Perform an intersection operation in the manner of {{intersect()}} using tags to control what happens,
-//   and then tag the resulting difference object with the specified tag.  This forces the specified
-//   tag to be resolved at the level of the intersect operation.  In most cases, this is not necessary,
-//   but if you have kept objects and want to operate on this difference object as a whole object using
-//   more tag operations, you will probably not get the results you want if you simply use {{tag()}}.
+//   Perform an intersection operation in the manner of {{intersect()}} using tags to control what
+//   happens, and then tag the resulting difference object with the specified tag. This forces the
+//   specified tag to be resolved at the level of the intersect operation.  In most cases, this is
+//   not necessary, but if you have kept objects and want to operate on this difference object as a
+//   whole object using more tag operations, you may not get the results you want if you simply use
+//   {{tag()}}.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
@@ -1788,9 +1861,9 @@ module tag_intersect(tag="",intersect="intersect",keep="keep")
 // Usage:
 //   conv_hull([keep]) CHILDREN;
 // Description:
-//   Performs a hull operation on the children using tags to determine what happens.  The items
-//   not tagged with the `keep` tags are combined into a convex hull, and the children tagged with the keep tags
-//   are unioned with the result.
+//   Performs a hull operation on the children using tags to determine what happens.  The items not
+//   tagged with the `keep` tags are combined into a convex hull, and the children tagged with the
+//   keep tags are unioned with the result.
 //   .
 //   Note that `conv_hull()` invokes its children twice.  
 //   .
@@ -1827,11 +1900,12 @@ module conv_hull(keep="keep")
 // Usage:
 //   tag_conv_hull([tag], [keep]) CHILDREN;
 // Description:
-//   Perform a convex hull operation in the manner of {{conv_hull()}} using tags to control what happens,
-//   and then tag the resulting hull object with the specified tag.  This forces the specified
-//   tag to be resolved at the level of the hull operation.  In most cases, this is not necessary,
-//   but if you have kept objects and want to operate on the hull object as a whole object using
-//   more tag operations, you will probably not get the results you want if you simply use {{tag()}}.
+//   Perform a convex hull operation in the manner of {{conv_hull()}} using tags to control what
+//   happens, and then tag the resulting hull object with the specified tag.  This forces the
+//   specified tag to be resolved at the level of the hull operation.  In most cases, this is not
+//   necessary, but if you have kept objects and want to operate on the hull object as a whole
+//   object using more tag operations, you may not get the results you want if you simply use
+//   {{tag()}}.
 //   .
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Arguments:
@@ -1879,7 +1953,8 @@ module tag_conv_hull(tag="",keep="keep")
 // Usage:
 //   hide(tags) CHILDREN;
 // Description:
-//   Hides all attachable children with the given tags, which you supply as a space separated string. Previously hidden objects remain hidden, so hiding is cumulative, unlike `show_only()`.
+//   Hides all attachable children with the given tags, which you supply as a space separated
+//   string. Previously hidden objects remain hidden, so hiding is cumulative, unlike `show_only()`.
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Side Effects:
 //   Sets `$tags_hidden` to include the tags you specify.
@@ -1917,7 +1992,7 @@ module hide(tags)
 //   Hides all attachable children at the current level, while still displaying descendants.  
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Side Effects:
-//   Sets `$tag` and `$save_tag`
+//   Sets `$hide_this`, which is cleared for descendants by attachable().
 // Example: Use an invisible parent to position children.  Unlike with {{hide()}} we do not need to explicitly use any tags.  
 //   $fn=16;
 //   hide_this() cuboid(10)
@@ -1934,9 +2009,8 @@ module hide(tags)
 
 module hide_this()
 {
-  tag_scope()
-    hide("child")
-    tag_this("child")
+    req_children($children);
+    $hide_this=true;
     children();
 }
 
@@ -1947,7 +2021,10 @@ module hide_this()
 // Usage:
 //   show_only(tags) CHILDREN;
 // Description:
-//   Show only the children with the listed tags, which you supply as a space separated string.  Only unhidden objects are shown, so if an object is hidden either before or after the `show_only()` call then it remains hidden.  This overrides any previous `show_only()` calls.  Unlike `hide()`, calls to `show_only()` are not cumulative.
+//   Show only the children with the listed tags, which you supply as a space separated string.
+//   Only unhidden objects are shown, so if an object is hidden either before or after the
+//   `show_only()` call then it remains hidden.  This overrides any previous `show_only()` calls.
+//   Unlike `hide()`, calls to `show_only()` are not cumulative.
 //   For a step-by-step explanation of tagged attachments, see the [Attachments Tutorial](Tutorial-Attachment-Tags).
 // Side Effects:
 //   Sets `$tags_shown` to the tag you specify.
@@ -1971,7 +2048,7 @@ module show_only(tags)
 // Synopsis: Shows all children and clears tags.
 // See Also: tag(), recolor(), show_only(), show_int(), diff(), intersect()
 // Topics: Attachments
-// Usage;
+// Usage:
 //   show_all() CHILDREN;
 // Description:
 //   Shows all children.  Clears the list of hidden tags and shown tags so that all child objects are
@@ -2011,724 +2088,6 @@ module show_int(tags)
 }
 
 
-// Section: Mask Attachment
-
-
-// Module: face_mask()
-// Synopsis: Ataches a 3d mask shape to the given faces of the parent.
-// SynTags: Trans
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), edge_mask(), corner_mask(), face_profile(), edge_profile(), corner_profile()
-// Usage:
-//   PARENT() face_mask(faces) CHILDREN;
-// Description:
-//   Takes a 3D mask shape, and attaches it to the given faces, with the appropriate orientation to be
-//   differenced away.  The mask shape should be vertically oriented (Z-aligned) with the bottom half
-//   (Z-) shaped to be diffed away from the face of parent attachable shape.  If no tag is set then
-//   `face_mask()` sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   For details on specifying the faces to mask see [Specifying Faces](attachments.scad#subsection-specifying-faces).
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Arguments:
-//   edges = Faces to mask.  See  [Specifying Faces](attachments.scad#subsection-specifying-faces) for information on specifying faces.  Default: All faces
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each face in the list of faces given.
-//   `$attach_anchor` is set for each face given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-// Example:
-//   diff()
-//   cylinder(r=30, h=60)
-//       face_mask(TOP) {
-//           rounding_cylinder_mask(r=30,rounding=5);
-//           cuboid([5,61,10]);
-//       }
-// Example: Using `$idx`
-//   diff()
-//   cylinder(r=30, h=60)
-//       face_mask([TOP, BOT])
-//           zrot(45*$idx) zrot_copies([0,90]) cuboid([5,61,10]);
-module face_mask(faces=[LEFT,RIGHT,FRONT,BACK,BOT,TOP]) {
-    req_children($children);
-    faces = is_vector(faces)? [faces] : faces;
-    assert(all([for (face=faces) is_vector(face) && sum([for (x=face) x!=0? 1 : 0])==1]), "\nVector in faces doesn't point at a face.");
-    assert($parent_geom != undef, "\nNo object to attach to!");
-    attach(faces) {
-       default_tag("remove") children();
-    }
-}
-
-
-// Module: edge_mask()
-// Synopsis: Attaches a 3D mask shape to the given edges of the parent.
-// SynTags: Trans
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), face_mask(), corner_mask(), face_profile(), edge_profile(), corner_profile()
-// Usage:
-//   PARENT() edge_mask([edges], [except]) CHILDREN;
-// Description:
-//   Takes a 3D mask shape, and attaches it to the given edges of a cuboid parent, with the appropriate orientation to be
-//   differenced away.  The mask shape should be vertically oriented (Z-aligned) with the back-right
-//   quadrant (X+Y+) shaped to be diffed away from the edge of parent attachable shape.  If no tag is set
-//   then `edge_mask` sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   For details on specifying the edges to mask see [Specifying Edges](attachments.scad#subsection-specifying-edges).
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Figure: A Typical Edge Rounding Mask
-//   module roundit(l,r) difference() {
-//       translate([-1,-1,-l/2])
-//           cube([r+1,r+1,l]);
-//       translate([r,r])
-//           cylinder(h=l+1,r=r,center=true, $fn=quantup(segs(r),4));
-//   }
-//   roundit(l=30,r=10);
-// Arguments:
-//   edges = Edges to mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: All edges.
-//   except = Edges to explicitly NOT mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: No edges.
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each edge.
-//   `$attach_anchor` is set for each edge given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-//   `$parent_size` is set to the size of the parent object.
-// Example:
-//   diff()
-//   cube([50,60,70],center=true)
-//       edge_mask([TOP,"Z"],except=[BACK,TOP+LEFT])
-//           rounding_edge_mask(l=71,r=10);
-module edge_mask(edges=EDGES_ALL, except=[]) {
-    req_children($children);
-    assert($parent_geom != undef, "\nNo object to attach to!");
-    edges = _edges(edges, except=except);
-    vecs = [
-        for (i = [0:3], axis=[0:2])
-        if (edges[axis][i]>0)
-        EDGE_OFFSETS[axis][i]
-    ];
-    for ($idx = idx(vecs)) {
-        vec = vecs[$idx];
-        vcount = (vec.x?1:0) + (vec.y?1:0) + (vec.z?1:0);
-        dummy=assert(vcount == 2, "\nNot an edge vector!");
-        anch = _find_anchor(vec, $parent_geom);
-        $edge_angle = len(anch)==5 ? struct_val(anch[4],"edge_angle") : undef;
-        $edge_length = len(anch)==5 ? struct_val(anch[4],"edge_length") : undef;
-        $attach_to = undef;
-        $attach_anchor = anch;
-        rotang =
-            vec.z<0? [90,0,180+v_theta(vec)] :
-            vec.z==0 && sign(vec.x)==sign(vec.y)? 135+v_theta(vec) :
-            vec.z==0 && sign(vec.x)!=sign(vec.y)? [0,180,45+v_theta(vec)] :
-            [-90,0,180+v_theta(vec)];
-        translate(anch[1]) rot(rotang)
-           default_tag("remove") children();
-    }
-}
-
-
-// Module: corner_mask()
-// Synopsis: Attaches a 3d mask shape to the given corners of the parent.
-// SynTags: Trans
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), face_mask(), edge_mask(), face_profile(), edge_profile(), corner_profile()
-// Usage:
-//   PARENT() corner_mask([corners], [except]) CHILDREN;
-// Description:
-//   Takes a 3D mask shape, and attaches it to the specified corners, with the appropriate orientation to
-//   be differenced away.  The 3D corner mask shape should be designed to mask away the X+Y+Z+ octant.  If no tag is set
-//   then `corner_mask` sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   See [Specifying Corners](attachments.scad#subsection-specifying-corners) for information on how to specify corner sets.
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Arguments:
-//   corners = Corners to mask.  See [Specifying Corners](attachments.scad#subsection-specifying-corners).  Default: All corners.
-//   except = Corners to explicitly NOT mask.  See [Specifying Corners](attachments.scad#subsection-specifying-corners).  Default: No corners.
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each corner.
-//   `$attach_anchor` is set for each corner given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-// Example:
-//   diff()
-//   cube(100, center=true)
-//       corner_mask([TOP,FRONT],LEFT+FRONT+TOP)
-//           difference() {
-//               translate(-0.01*[1,1,1]) cube(20);
-//               translate([20,20,20]) sphere(r=20);
-//           }
-module corner_mask(corners=CORNERS_ALL, except=[]) {
-    req_children($children);
-    assert($parent_geom != undef, "\nNo object to attach to!");
-    corners = _corners(corners, except=except);
-    vecs = [for (i = [0:7]) if (corners[i]>0) CORNER_OFFSETS[i]];
-    for ($idx = idx(vecs)) {
-        vec = vecs[$idx];
-        vcount = (vec.x?1:0) + (vec.y?1:0) + (vec.z?1:0);
-        dummy=assert(vcount == 3, "\nNot an edge vector!");
-        anch = _find_anchor(vec, $parent_geom);
-        $attach_to = undef;
-        $attach_anchor = anch;
-        rotang = vec.z<0?
-            [  0,0,180+v_theta(vec)-45] :
-            [180,0,-90+v_theta(vec)-45];
-        translate(anch[1]) rot(rotang)
-            default_tag("remove") children();
-    }
-}
-
-
-// Module: face_profile()
-// Synopsis: Extrudes a 2D edge profile into a mask for all edges and corners of the given faces on the parent.
-// SynTags: Geom
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), edge_profile(), corner_profile(), face_mask(), edge_mask(), corner_mask()
-// Usage:
-//   PARENT() face_profile(faces, r|d=, [convexity=]) CHILDREN;
-// Description:
-//   Given a 2D edge profile, extrudes it into a mask for all edges and corners bounding each given face. If no tag is set
-//   then `face_profile` sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   See  [Specifying Faces](attachments.scad#subsection-specifying-faces) for information on specifying faces.
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Arguments:
-//   faces = Faces to mask edges and corners of.
-//   r = Radius of corner mask.
-//   ---
-//   d = Diameter of corner mask.
-//   excess = Excess length to extrude the profile to make edge masks.  Default: 0.01
-//   convexity = Max number of times a line could intersect the perimeter of the mask shape.  Default: 10
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each face.
-//   `$attach_anchor` is set for each edge or corner given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-//   `$profile_type` is set to `"edge"` or `"corner"`, depending on what is being masked.
-// Example:
-//   diff()
-//   cube([50,60,70],center=true)
-//       face_profile(TOP,r=10)
-//           mask2d_roundover(r=10);
-module face_profile(faces=[], r, d, excess=0.01, convexity=10) {
-    req_children($children);
-    faces = is_vector(faces)? [faces] : faces;
-    assert(all([for (face=faces) is_vector(face) && sum([for (x=face) x!=0? 1 : 0])==1]), "\nVector in faces doesn't point at a face.");
-    r = get_radius(r=r, d=d, dflt=undef);
-    assert(is_num(r) && r>=0);
-    edge_profile(faces, excess=excess) children();
-    corner_profile(faces, convexity=convexity, r=r) children();
-}
-
-
-// Module: edge_profile()
-// Synopsis: Extrudes a 2d edge profile into a mask on the given edges of the parent.
-// SynTags: Geom
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), face_profile(), edge_profile_asym(), corner_profile(), edge_mask(), face_mask(), corner_mask()
-// Usage:
-//   PARENT() edge_profile([edges], [except], [convexity]) CHILDREN;
-// Description:
-//   Takes a 2D mask shape and attaches it to the selected edges, with the appropriate orientation and
-//   extruded length to be `diff()`ed away, to give the edge a matching profile.  If no tag is set
-//   then `edge_profile` sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   For details on specifying the edges to mask see [Specifying Edges](attachments.scad#subsection-specifying-edges).
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Arguments:
-//   edges = Edges to mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: All edges.
-//   except = Edges to explicitly NOT mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: No edges.
-//   excess = Excess length to extrude the profile to make edge masks.  Default: 0.01
-//   convexity = Max number of times a line could intersect the perimeter of the mask shape.  Default: 10
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each edge.
-//   `$attach_anchor` is set for each edge given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-//   `$profile_type` is set to `"edge"`.
-//   `$edge_angle` is set to the inner angle of the current edge.
-// Example:
-//   diff()
-//   cube([50,60,70],center=true)
-//       edge_profile([TOP,"Z"],except=[BACK,TOP+LEFT])
-//           mask2d_roundover(r=10, inset=2);
-// Example: Using $edge_angle on a conoid
-//   diff()
-//   cyl(d1=50, d2=30, l=40, anchor=BOT) {
-//       edge_profile([TOP,BOT], excess=10, convexity=6) {
-//           mask2d_roundover(r=8, inset=1, excess=1, mask_angle=$edge_angle);
-//       }
-//   }
-// Example: Using $edge_angle on a prismoid
-//   diff()
-//   prismoid([60,50],[30,20],h=40,shift=[-25,15]) {
-//       edge_profile(excess=10, convexity=20) {
-//           mask2d_roundover(r=5,inset=1,mask_angle=$edge_angle,$fn=32);
-//       }
-//   }
-
-module edge_profile(edges=EDGES_ALL, except=[], excess=0.01, convexity=10) {
-    req_children($children);
-    check1 = assert($parent_geom != undef, "\nNo object to attach to!");
-    conoid = $parent_geom[0] == "conoid";
-    edges = !conoid? _edges(edges, except=except) :
-        edges==EDGES_ALL? [TOP,BOT] :
-        assert(all([for (e=edges) in_list(e,[TOP,BOT])]), "\nInvalid conoid edge spec.")
-        edges;
-    vecs = conoid
-      ? [for (e=edges) e+FWD]
-      : [
-            for (i = [0:3], axis=[0:2])
-            if (edges[axis][i]>0)
-            EDGE_OFFSETS[axis][i]
-        ];
-    all_vecs_are_edges = all([for (vec = vecs) sum(v_abs(vec))==2]);
-    check2 = assert(all_vecs_are_edges, "\nAll vectors must be edges.");
-    default_tag("remove")
-    for ($idx = idx(vecs)) {
-        vec = vecs[$idx];
-        anch = _find_anchor(vec, $parent_geom);
-        path_angs_T = _attach_geom_edge_path($parent_geom, vec);
-        path = path_angs_T[0];
-        vecs = path_angs_T[1];
-        post_T = path_angs_T[2];
-        $attach_to = undef;
-        $attach_anchor = anch;
-        $profile_type = "edge";
-        multmatrix(post_T) {
-            for (i = idx(path,e=-2)) {
-                pt1 = select(path,i);
-                pt2 = select(path,i+1);
-                cp = (pt1 + pt2) / 2;
-                v1 = vecs[i][0];
-                v2 = vecs[i][1];
-                $edge_angle = 180 - vector_angle(v1,v2);
-                if (!approx(pt1,pt2)) {
-                    seglen = norm(pt2-pt1) + 2 * excess;
-                    move(cp) {
-                        frame_map(x=-v2, z=unit(pt2-pt1)) {
-                            linear_extrude(height=seglen, center=true, convexity=convexity)
-                                mirror([-1,1]) children();
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-// Module: edge_profile_asym()
-// Synopsis: Extrudes an asymmetric 2D profile into a mask on the given edges and corners of the parent.
-// SynTags: Geom
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), face_profile(), edge_profile(), corner_profile(), edge_mask(), face_mask(), corner_mask()
-// Usage:
-//   PARENT() edge_profile([edges], [except], [convexity=], [flip=], [corner_type=]) CHILDREN;
-// Description:
-//   Takes an asymmetric 2D mask shape and attaches it to the selected edges and corners, with the appropriate
-//   orientation and extruded length to be `diff()`ed away, to give the edges and corners a matching profile.
-//   If no tag is set then `edge_profile_asym()` sets the tag for children to "remove" so that it works
-//   with the default {{diff()}} tag.  For details on specifying the edges to mask see [Specifying Edges](attachments.scad#subsection-specifying-edges).
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-//   The asymmetric profiles are joined consistently at the corners.  This is impossible if all three edges at a corner use the profile, hence
-//   this situation is not permitted.  The profile orientation can be inverted using the `flip=true` parameter.
-//   .
-//   The standard profiles are located in the first quadrant and have positive X values.  If you provide a profile located in the second quadrant,
-//   where the X values are negative, then it produces a fillet.  You can flip any of the standard profiles using {{xflip()}}.  
-//   Fillets are always asymmetric because at a given edge, they can blend in two different directions, so even for symmetric profiles,
-//   the asymmetric logic is required.  You can set the `corner_type` parameter to select rounded, chamfered or sharp corners.
-//   However, when the corners are inside (concave) corners, you must provide the size of the profile ([width,height]), because the
-//   this information is required to produce the correct corner and cannot be obtain from the profile itself, which is a child object.  
-// Arguments:
-//   edges = Edges to mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: All edges.
-//   except = Edges to explicitly NOT mask.  See [Specifying Edges](attachments.scad#subsection-specifying-edges).  Default: No edges.
-//   ---
-//   excess = Excess length to extrude the profile to make edge masks.  Default: 0.01
-//   convexity = Max number of times a line could intersect the perimeter of the mask shape.  Default: 10
-//   flip = If true, reverses the orientation of any external profile parts at each edge.  Default false
-//   corner_type = Specifies how exterior corners should be formed.  Must be one of `"none"`, `"chamfer"`, `"round"`, or `"sharp"`.  Default: `"none"`
-//   size = If given the width and height of the 2D profile, enable rounding and chamfering of internal corners when given a negative profile.
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each edge.
-//   `$attach_anchor` is set for each edge given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-//   `$profile_type` is set to `"edge"`.
-//   `$edge_angle` is set to the inner angle of the current edge.
-// Example:
-//   ogee = [
-//       "xstep",1,  "ystep",1,  // Starting shoulder.
-//       "fillet",5, "round",5,  // S-curve.
-//       "ystep",1,  "xstep",1   // Ending shoulder.
-//   ];
-//   diff()
-//   cuboid(50) {
-//       edge_profile_asym(FRONT)
-//          mask2d_ogee(ogee);
-//   }
-// Example: Flipped
-//   ogee = [
-//       "xstep",1,  "ystep",1,  // Starting shoulder.
-//       "fillet",5, "round",5,  // S-curve.
-//       "ystep",1,  "xstep",1   // Ending shoulder.
-//   ];
-//   diff()
-//   cuboid(50) {
-//       edge_profile_asym(FRONT, flip=true)
-//          mask2d_ogee(ogee);
-//   }
-// Example: Negative Chamfering
-//   cuboid(50) {
-//       edge_profile_asym(FWD, flip=false)
-//           xflip() mask2d_chamfer(10);
-//       edge_profile_asym(BACK, flip=true, corner_type="sharp")
-//           xflip() mask2d_chamfer(10);
-//   }
-// Example: Negative Roundings
-//   cuboid(50) {
-//       edge_profile_asym(FWD, flip=false)
-//           xflip() mask2d_roundover(10);
-//       edge_profile_asym(BACK, flip=true, corner_type="round")
-//           xflip() mask2d_roundover(10);
-//   }
-// Example: Cornerless
-//   cuboid(50) {
-//       edge_profile_asym(
-//           "ALL", except=[TOP+FWD+RIGHT, BOT+BACK+LEFT]
-//        ) xflip() mask2d_roundover(10);
-//   }
-// Example: More complicated edge sets
-//   cuboid(50) {
-//       edge_profile_asym(
-//           [FWD,BACK,BOT+RIGHT], except=[FWD+RIGHT,BOT+BACK],
-//           corner_type="round"
-//        ) xflip() mask2d_roundover(10);
-//   }
-// Example: Mixing it up a bit.
-//   diff()
-//   cuboid(60) {
-//       tag("keep") edge_profile_asym(LEFT, flip=true, corner_type="chamfer")
-//           xflip() mask2d_chamfer(10);
-//       edge_profile_asym(RIGHT)
-//           mask2d_roundover(10);
-//   }
-// Example: Chamfering internal corners.
-//   cuboid(40) {
-//       edge_profile_asym(
-//           [FWD+DOWN,FWD+LEFT],
-//           corner_type="chamfer", size=[10,10]/sqrt(2)
-//        ) xflip() mask2d_chamfer(10);
-//   }
-// Example: Rounding internal corners.
-//   cuboid(40) {
-//       edge_profile_asym(
-//           [FWD+DOWN,FWD+LEFT],
-//           corner_type="round", size=[10,10]
-//        ) xflip() mask2d_roundover(10);
-//   }
-
-module edge_profile_asym(
-    edges=EDGES_ALL, except=[],
-    excess=0.01, convexity=10,
-    flip=false, corner_type="none",
-    size=[0,0]
-) {
-    function _corner_orientation(pos,pvec) =
-        let(
-            j = [for (i=[0:2]) if (pvec[i]) i][0],
-            T = (pos.x>0? xflip() : ident(4)) *
-                (pos.y>0? yflip() : ident(4)) *
-                (pos.z>0? zflip() : ident(4)) *
-                rot(-120*(2-j), v=[1,1,1])
-        ) T;
-
-    function _default_edge_orientation(edge) =
-        edge.z < 0? [[-edge.x,-edge.y,0], UP] :
-        edge.z > 0? [[-edge.x,-edge.y,0], DOWN] :
-        edge.y < 0? [[-edge.x,0,0], BACK] :
-        [[-edge.x,0,0], FWD] ;
-
-    function _edge_transition_needs_flip(from,to) =
-        let(
-            flip_edges = [
-                [BOT+FWD, [FWD+LEFT, FWD+RIGHT]],
-                [BOT+BACK, [BACK+LEFT, BACK+RIGHT]],
-                [BOT+LEFT, []],
-                [BOT+RIGHT, []],
-                [TOP+FWD, [FWD+LEFT, FWD+RIGHT]],
-                [TOP+BACK, [BACK+LEFT, BACK+RIGHT]],
-                [TOP+LEFT, []],
-                [TOP+RIGHT, []],
-                [FWD+LEFT, [TOP+FWD, BOT+FWD]],
-                [FWD+RIGHT, [TOP+FWD, BOT+FWD]],
-                [BACK+LEFT, [TOP+BACK, BOT+BACK]],
-                [BACK+RIGHT, [TOP+BACK, BOT+BACK]],
-            ],
-            i = search([from], flip_edges, num_returns_per_match=1)[0],
-            check = assert(i!=[], "\nBad edge vector.")
-        ) in_list(to,flip_edges[i][1]);
-
-    function _edge_corner_numbers(vec) =
-        let(
-            v2 = [for (i=idx(vec)) vec[i]? (vec[i]+1)/2*pow(2,i) : 0],
-            off = v2.x + v2.y + v2.z,
-            xs = [0, if (!vec.x) 1],
-            ys = [0, if (!vec.y) 2],
-            zs = [0, if (!vec.z) 4]
-        ) [for (x=xs, y=ys, z=zs) x+y+z + off];
-
-    function _gather_contiguous_edges(edge_corners) =
-        let(
-            no_tri_corners = all([for(cn = [0:7]) len([for (ec=edge_corners) if(in_list(cn,ec[1])) 1])<3]),
-            check = assert(no_tri_corners, "\nCannot have three edges that meet at the same corner.")
-        )
-        _gather_contiguous_edges_r(
-            [for (i=idx(edge_corners)) if(i) edge_corners[i]],
-            edge_corners[0][1],
-            [edge_corners[0][0]], []);
-
-    function _gather_contiguous_edges_r(edge_corners, ecns, curr, out) =
-        len(edge_corners)==0? [each out, curr] :
-        let(
-            i1 = [
-                for (i = idx(edge_corners))
-                if (in_list(ecns[0], edge_corners[i][1]))
-                i
-            ],
-            i2 = [
-                for (i = idx(edge_corners))
-                if (in_list(ecns[1], edge_corners[i][1]))
-                i
-            ]
-        ) !i1 && !i2? _gather_contiguous_edges_r(
-            [for (i=idx(edge_corners)) if(i) edge_corners[i]],
-            edge_corners[0][1],
-            [edge_corners[0][0]],
-            [each out, curr]
-        ) : let(
-            nu_curr = [
-                if (i1) edge_corners[i1[0]][0],
-                each curr,
-                if (i2) edge_corners[i2[0]][0],
-            ],
-            nu_ecns = [
-                if (!i1) ecns[0] else [
-                    for (ecn = edge_corners[i1[0]][1])
-                    if (ecn != ecns[0]) ecn
-                ][0],
-                if (!i2) ecns[1] else [
-                    for (ecn = edge_corners[i2[0]][1])
-                    if (ecn != ecns[1]) ecn
-                ][0],
-            ],
-            rem = [
-                for (i = idx(edge_corners))
-                if (i != i1[0] && i != i2[0])
-                edge_corners[i]
-            ]
-        )
-        _gather_contiguous_edges_r(rem, nu_ecns, nu_curr, out);
-
-    function _edge_transition_inversions(edge_string) =
-        let(
-            // boolean cumulative sum
-            bcs = function(list, i=0, inv=false, out=[])
-                    i>=len(list)? out :
-                    let( nu_inv = list[i]? !inv : inv )
-                    bcs(list, i+1, nu_inv, [each out, nu_inv]),
-            inverts = bcs([
-                false,
-                for(i = idx(edge_string)) if (i)
-                    _edge_transition_needs_flip(
-                        edge_string[i-1],
-                        edge_string[i]
-                    )
-            ]),
-            boti = [for(i = idx(edge_string)) if (edge_string[i].z<0) i],
-            topi = [for(i = idx(edge_string)) if (edge_string[i].z>0) i],
-            lfti = [for(i = idx(edge_string)) if (edge_string[i].x<0) i],
-            rgti = [for(i = idx(edge_string)) if (edge_string[i].x>0) i],
-            idx = [for (m = [boti, topi, lfti, rgti]) if(m) m[0]][0],
-            rinverts = inverts[idx] == false? inverts : [for (x = inverts) !x]
-        ) rinverts;
-
-    function _is_closed_edge_loop(edge_string) =
-        let(
-            e1 = edge_string[0],
-            e2 = last(edge_string)
-        )
-        len([for (i=[0:2]) if (abs(e1[i])==1 && e1[i]==e2[i]) 1]) == 1 &&
-        len([for (i=[0:2]) if (e1[i]==0 && abs(e2[i])==1) 1]) == 1 &&
-        len([for (i=[0:2]) if (e2[i]==0 && abs(e1[i])==1) 1]) == 1;
-
-    function _edge_pair_perp_vec(e1,e2) =
-        [for (i=[0:2]) if (abs(e1[i])==1 && e1[i]==e2[i]) -e1[i] else 0];
-
-    req_children($children);
-    check1 = assert($parent_geom != undef, "\nNo object to attach to!")
-        assert(in_list(corner_type, ["none", "round", "chamfer", "sharp"]))
-        assert(is_bool(flip));
-    edges = _edges(edges, except=except);
-    vecs = [
-        for (i = [0:3], axis=[0:2])
-        if (edges[axis][i]>0)
-        EDGE_OFFSETS[axis][i]
-    ];
-    all_vecs_are_edges = all([for (vec = vecs) sum(v_abs(vec))==2]);
-    check2 = assert(all_vecs_are_edges, "\nAll vectors must be edges.");
-    edge_corners = [for (vec = vecs) [vec, _edge_corner_numbers(vec)]];
-    edge_strings = _gather_contiguous_edges(edge_corners);
-    default_tag("remove")
-    for (edge_string = edge_strings) {
-        inverts = _edge_transition_inversions(edge_string);
-        flipverts = [for (x = inverts) flip? !x : x];
-        vecpairs = [
-            for (i = idx(edge_string))
-            let (p = _default_edge_orientation(edge_string[i]))
-            flipverts[i]? [p.y,p.x] : p
-        ];
-        is_loop = _is_closed_edge_loop(edge_string);
-        for (i = idx(edge_string)) {
-            if (corner_type!="none" && (i || is_loop)) {
-                e1 = select(edge_string,i-1);
-                e2 = select(edge_string,i);
-                vp1 = select(vecpairs,i-1);
-                vp2 = select(vecpairs,i);
-                pvec = _edge_pair_perp_vec(e1,e2);
-                pos = [for (i=[0:2]) e1[i]? e1[i] : e2[i]];
-                mirT = _corner_orientation(pos, pvec);
-                $attach_to = undef;
-                $attach_anchor = _find_anchor(pos, $parent_geom);
-                $profile_type = "corner";
-                position(pos) {
-                    multmatrix(mirT) {
-                        if (vp1.x == vp2.x && size.y > 0) {
-                            zflip() {
-                                if (corner_type=="chamfer") {
-                                    fn = $fn;
-                                    move([size.y,size.y]) {
-                                        rotate_extrude(angle=90, $fn=4)
-                                            left_half(planar=true, $fn=fn)
-                                                zrot(-90) fwd(size.y) children();
-                                    }
-                                    linear_extrude(height=size.x) {
-                                        mask2d_roundover(size.y, inset=0.01, $fn=4);
-                                    }
-                                } else if (corner_type=="round") {
-                                    move([size.y,size.y]) {
-                                        rotate_extrude(angle=90)
-                                            left_half(planar=true)
-                                                zrot(-90) fwd(size.y) children();
-                                    }
-                                    linear_extrude(height=size.x) {
-                                        mask2d_roundover(size.y, inset=0.01);
-                                    }
-                                }
-                            }
-                        } else if (vp1.y == vp2.y) {
-                            if (corner_type=="chamfer") {
-                                fn = $fn;
-                                rotate_extrude(angle=90, $fn=4)
-                                    right_half(planar=true, $fn=fn)
-                                        children();
-                                rotate_extrude(angle=90, $fn=4)
-                                    left_half(planar=true, $fn=fn)
-                                        children();
-                            } else if (corner_type=="round") {
-                                rotate_extrude(angle=90)
-                                    right_half(planar=true)
-                                        children();
-                                rotate_extrude(angle=90)
-                                    left_half(planar=true)
-                                        children();
-                            } else { //corner_type == "sharp"
-                                intersection() {
-                                    rot([90,0, 0]) linear_extrude(height=100,center=true,convexity=convexity) children();
-                                    rot([90,0,90]) linear_extrude(height=100,center=true,convexity=convexity) children();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for (i = idx(edge_string)) {
-            $attach_to = undef;
-            $attach_anchor = _find_anchor(edge_string[i], $parent_geom);
-            $profile_type = "edge";
-            edge_profile(edge_string[i], excess=excess, convexity=convexity) {
-                if (flipverts[i]) {
-                    mirror([-1,1]) children();
-                } else {
-                    children();
-                }
-            }
-        }
-    }
-}
-
-
-
-// Module: corner_profile()
-// Synopsis: Rotationally extrudes a 2d edge profile into corner mask on the given corners of the parent.
-// SynTags: Geom
-// Topics: Attachments, Masking
-// See Also: attachable(), position(), attach(), face_profile(), edge_profile(), corner_mask(), face_mask(), edge_mask()
-// Usage:
-//   PARENT() corner_profile([corners], [except], [r=|d=], [convexity=]) CHILDREN;
-// Description:
-//   Takes a 2D mask shape, rotationally extrudes and converts it into a corner mask, and attaches it
-//   to the selected corners with the appropriate orientation. If no tag is set then `corner_profile()`
-//   sets the tag for children to "remove" so that it works with the default {{diff()}} tag.
-//   See [Specifying Corners](attachments.scad#subsection-specifying-corners) for information on how to specify corner sets.
-//   For a step-by-step explanation of masking attachments, see the [Attachments Tutorial](Tutorial-Attachment-Edge-Profiling).
-// Arguments:
-//   corners = Corners to mask.  See [Specifying Corners](attachments.scad#subsection-specifying-corners).  Default: All corners.
-//   except = Corners to explicitly NOT mask.  See [Specifying Corners](attachments.scad#subsection-specifying-corners).  Default: No corners.
-//   ---
-//   r = Radius of corner mask.
-//   d = Diameter of corner mask.
-//   convexity = Max number of times a line could intersect the perimeter of the mask shape.  Default: 10
-// Side Effects:
-//   Tags the children with "remove" (and hence sets `$tag`) if no tag is already set.
-//   `$idx` is set to the index number of each corner.
-//   `$attach_anchor` is set for each corner given, to the `[ANCHOR, POSITION, ORIENT, SPIN]` information for that anchor.
-//   `$profile_type` is set to `"corner"`.
-// Example:
-//   diff()
-//   cuboid([50,60,70],rounding=10,edges="Z",anchor=CENTER) {
-//       corner_profile(TOP,r=10)
-//           mask2d_teardrop(r=10, angle=40);
-//   }
-module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
-    check1 = assert($parent_geom != undef, "\nNo object to attach to!");
-    r = max(0.01, get_radius(r=r, d=d, dflt=undef));
-    check2 = assert(is_num(r), "\nBad r/d argument.");
-    corners = _corners(corners, except=except);
-    vecs = [for (i = [0:7]) if (corners[i]>0) CORNER_OFFSETS[i]];
-    all_vecs_are_corners = all([for (vec = vecs) sum(v_abs(vec))==3]);
-    check3 = assert(all_vecs_are_corners, "\nAll vectors must be corners.");
-    for ($idx = idx(vecs)) {
-        vec = vecs[$idx];
-        anch = _find_anchor(vec, $parent_geom);
-        $attach_to = undef;
-        $attach_anchor = anch;
-        $profile_type = "corner";
-        rotang = vec.z<0?
-            [  0,0,180+v_theta(vec)-45] :
-            [180,0,-90+v_theta(vec)-45];
-        default_tag("remove"){
-            translate(anch[1]) {
-                rot(rotang) {
-                    down(0.01) {
-                        linear_extrude(height=r+0.01, center=false) {
-                            difference() {
-                                translate(-[0.01,0.01]) square(r);
-                                translate([r,r]) circle(r=r*0.999);
-                            }
-                        }
-                    }
-                    translate([r,r]) zrot(180) {
-                        rotate_extrude(angle=90, convexity=convexity) {
-                            right(r) xflip() {
-                                children();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-
 // Section: Making your objects attachable
 
 
@@ -2762,10 +2121,10 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   attachable(anchor, spin, [orient], geom=) {OBJECT; children();}
 //
 // Description:
-//   Manages the anchoring, spin, orientation, and attachments for OBJECT, located in a 3D volume or 2D area.
-//   A managed 3D volume is assumed to be vertically (Z-axis) oriented, and centered.
-//   A managed 2D area is just assumed to be centered.  The shape to be managed is given
-//   as the first child to this module, and the second child should be given as `children()`.
+//   Manages the anchoring, spin, orientation, and attachments for OBJECT, located in a 3D volume or
+//   2D area. A managed 3D volume is assumed to be vertically (Z-axis) oriented, and centered. A
+//   managed 2D area is just assumed to be centered.  The shape to be managed is given as the first
+//   child to this module, and the second child should be given as `children()`.
 //   For example, to manage a conical shape:
 //   ```openscad
 //   attachable(anchor, spin, orient, r1=r1, r2=r2, l=h) {
@@ -2774,42 +2133,46 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   }
 //   ```
 //   .
-//   If this is *not* run as a child of `attach()` with the `to` argument
-//   given, then the following transformations are performed in order:
+//   If this is *not* run as a child of `attach()` with the `child` argument given, then the
+//   following transformations are performed in order:
 //   * Translates so the `anchor` point is at the origin (0,0,0).
 //   * Rotates around the Z axis by `spin` degrees counter-clockwise.
 //   * Rotates so the top of the part points toward the vector `orient`.
 //   .
-//   If this is called as a child of `attach(from,to)`, then the info
-//   for the anchor points referred to by `from` and `to` are fetched,
-//   which includes position, direction, and spin.  With that info,
-//   the following transformations are performed:
+//   If this is called as a child of `attach(parent,child)`, then the info for the anchor points
+//   referred to by `parent` and `child` are fetched, which includes position, direction, and spin.
+//   With that info, the following transformations are performed:
 //   * Translates this part so its anchor position matches the parent's anchor position.
 //   * Rotates this part so its anchor direction vector exactly opposes the parent's anchor direction vector.
 //   * Rotates this part so its anchor spin matches the parent's anchor spin.
 //   .
-//   In addition to handling positioning of the attachable object, 
-//   this module is also responsible for handing coloring of objects with {{recolor()}} and {{color_this()}}, and
-//   it is responsible for processing tags and determining whether the object should
-//   display or not in the current context.  The determination based on the tags of whether to display the attachable object
-//   often occurs in this module, meaning that an object that does not display (e.g. a "remove" tagged object
-//   inside {{diff()}}) cannot have internal {{tag()}} calls that change its tags and cause submodel
-//   portions to display: the entire object simply does not run.  If you want the use the attachable object's internal tags outside
-//   of the attachable object you can set `expose_tags=true` to delay the determination to display objects to the children.
-//   For this to work correctly, all of the children must be attachables.  An example situation where you should set
-//   `expose_tags=true` is when you want to have negative space in an attachable object that gets removed from the parent via
-//   a "remove" tagged component of your attachable.  
+//   In addition to handling positioning of the attachable object, this module is also responsible
+//   for handing coloring of objects with {{recolor()}} and {{color_this()}}, and it is responsible
+//   for processing tags and determining whether the object should display or not in the current
+//   context.  The determination based on the tags of whether to display the attachable object often
+//   occurs in this module, meaning that an object that does not display (e.g. a "remove" tagged
+//   object inside {{diff()}}) cannot have internal {{tag()}} calls that change its tags and cause
+//   submodel portions to display: the entire object simply does not run.  If you want the use the
+//   attachable object's internal tags outside of the attachable object you can set
+//   `expose_tags=true` to delay the determination to display objects to the children.
+//   For this to work correctly, all of the children must be attachables.  An example situation
+//   where you should set `expose_tags=true` is when you want to have negative space in an
+//   attachable object that gets removed from the parent via a "remove" tagged component of your
+//   attachable.
 //   .
-//   Application of {{recolor()}} and {{color_this()}} also happens in this module and normally it applies to the
-//   entire attachable object, so coloring commands that you give internally in the first child to `attachable()` have no effect.
-//   Generally it makes sense that if a user specifies a color for an attachable object, the entire object is displayed
-//   in that color, but if you want to retain control of color for sub-parts of an attachable object, you can use
-//   the `keep_color=true` option, which delays the assignment of colors to the child level.  For this to work
-//   correctly, all of the sub-parts of your attachable object must be attachables.  Also note that this option could
-//   be confusing to users who don't understand why color commands are not working on the object.
+//   Application of {{recolor()}} and {{color_this()}} also happens in this module and normally it
+//   applies to the entire attachable object, so coloring commands that you give internally in the
+//   first child to `attachable()` have no effect. Generally it makes sense that if a user specifies
+//   a color for an attachable object, the entire object is displayed in that color, but if you want
+//   to retain control of color for sub-parts of an attachable object, you can use the
+//   `keep_color=true` option, which delays the assignment of colors to the child level.  For this
+//   to work correctly, all of the sub-parts of your attachable object must be attachables. This
+//   option could be confusing to users who don't understand why color commands are not working on
+//   the object.
 //   .
-//   Note that anchors created by attachable() are generally intended for use by the user-supplied children of the attachable object, but they
-//   are available internally and can be used in the object's definition.  
+//   Anchors created by attachable() are generally intended for use by the user-supplied children of
+//   the attachable object, but they are available internally and can be used in the object's
+//   definition.
 //   .
 //   For a step-by-step explanation of making objects attachable, see the [Attachments Tutorial](Tutorial-Attachment-Making).
 //
@@ -2821,6 +2184,7 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   size = If given as a 3D vector, contains the XY size of the bottom of the cuboidal/prismoidal volume, and the Z height.  If given as a 2D vector, contains the front X width of the rectangular/trapezoidal shape, and the Y length.
 //   size2 = If given as a 2D vector, contains the XY size of the top of the prismoidal volume.  If given as a number, contains the back width of the trapezoidal shape.
 //   shift = If given as a 2D vector, shifts the top of the prismoidal or conical shape by the given amount.  If given as a number, shifts the back of the trapezoidal shape right by that amount.  Default: No shift.
+//   scale = Scalar or 2-vector scaling the top of an extruded path or region relative to the bottom. Default: `[1,1]`
 //   r = Radius of the cylindrical/conical volume.  Can be a scalar, or a list of sizes per axis.
 //   d = Diameter of the cylindrical/conical volume.  Can be a scalar, or a list of sizes per axis.
 //   r1 = Radius of the bottom of the conical volume.  Can be a scalar, or a list of sizes per axis.
@@ -2832,15 +2196,17 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   path = The path to generate a polygon from.
 //   region = The region to generate a shape from.
 //   extent = If true, calculate anchors by extents, rather than intersection, for VNFs and paths.  Default: true.
-//   cp = If given, specifies the centerpoint of the volume.  Default: `[0,0,0]`
-//   offset = If given, offsets the perimeter of the volume around the centerpoint.
+//   cp = If given, specifies the centerpoint of the volume for an object whose anchor center is not at its true center.  All of the directional anchors shift by this vector.  Default: `[0,0,0]`
+//   offset = If given, offsets the non-centered anchor components, while leaving centered components (including CENTER itself) unchanged. Ignored for region, extrusion, and VNF geometries.
 //   anchors = If given as a list of anchor points, allows named anchor points.
 //   two_d = If true, the attachable shape is 2D.  If false, 3D.  Default: false (3D)
 //   axis = The vector pointing along the axis of a geometry.  Default: UP
-//   override = Function that takes an anchor and for 3d returns a triple `[position, direction, spin]` or for 2d returns a pair `[position,direction]` to use for that anchor to override the normal one.  You can also supply a lookup table that is a list of `[anchor, [position, direction, spin]]` entries.  If the direction/position/spin that is returned is undef then the default is used.  This option applies only to the "trapezoid" and "prismoid" geometry types.  
-//   geom = If given, uses the pre-defined (via {{attach_geom()}} geometry.
+//   override = Function taking a vector anchor and returning `[position, direction, spin, info]`, or a lookup table of `[anchor, result]` pairs. Trailing fields are optional. Omitted or undefined fields keep their defaults. In 2D, use `[position, direction]` or put `undef` in the spin slot when supplying info. The optional info struct replaces the anchor's computed information, e.g. `[["edge_length",20],["edge_angle",90]]`. Use `[]` to clear it. Supported by trapezoid, prismoid, conoid, ellipse, and both VNF geometry types.
+//   geom = If given, uses the pre-defined geometry produced by {{attach_geom()}}.
+//   parts = List of named attachable parts created with {{define_part()}}. Select a part with {{attach_part()}}. Default: `[]`
 //   expose_tags = If true then delay the decision to display or not display this object to the children, which it possible for tags to respond to operations like {{diff()}} used outside the attachble object. This works correctly only if everything in the attachable is also attachable.  Default: false
 //   keep_color = If true then delay application of color to the children, which means that externally applied color is overridden by color specified within the attachable. This works properly only if everything in the attachable is also attacahble.  Default: false
+//   no_children = If true then `attachable()` expects only one child (the shape to manage) and does not accept attached children.  Default: false
 //
 // Side Effects:
 //   `$parent_anchor` is set to the parent object's `anchor` value.
@@ -2876,13 +2242,13 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //
 // Example(NORENDER): Cylindrical Shape, Y-Axis Aligned
 //   attachable(anchor, spin, orient, r=r, l=h, axis=BACK) {
-//       cyl(r=r, l=h);
+//       cyl(r=r, l=h, orient=BACK);
 //       children();
 //   }
 //
 // Example(NORENDER): Cylindrical Shape, X-Axis Aligned
 //   attachable(anchor, spin, orient, r=r, l=h, axis=RIGHT) {
-//       cyl(r=r, l=h);
+//       cyl(r=r, l=h, orient=RIGHT);
 //       children();
 //   }
 //
@@ -2894,13 +2260,13 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //
 // Example(NORENDER): Conical Shape, Y-Axis Aligned
 //   attachable(anchor, spin, orient, r1=r1, r2=r2, l=h, axis=BACK) {
-//       cyl(r1=r1, r2=r2, l=h);
+//       cyl(r1=r1, r2=r2, l=h, orient=BACK);
 //       children();
 //   }
 //
 // Example(NORENDER): Conical Shape, X-Axis Aligned
 //   attachable(anchor, spin, orient, r1=r1, r2=r2, l=h, axis=RIGHT) {
-//       cyl(r1=r1, r2=r2, l=h);
+//       cyl(r1=r1, r2=r2, l=h, orient=RIGHT);
 //       children();
 //   }
 //
@@ -2911,15 +2277,15 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   }
 //
 // Example(NORENDER): Extruded Polygon Shape, by Extents
-//   attachable(anchor, spin, orient, path=path, l=length) {
-//       linear_extrude(height=length, center=true)
+//   attachable(anchor, spin, orient, path=path, l=length, scale=scale) {
+//       linear_extrude(height=length, center=true, scale=scale)
 //           polygon(path);
 //       children();
 //   }
 //
 // Example(NORENDER): Extruded Polygon Shape, by Intersection
-//   attachable(anchor, spin, orient, path=path, l=length, extent=false) {
-//       linear_extrude(height=length, center=true)
+//   attachable(anchor, spin, orient, path=path, l=length, extent=false, scale=scale) {
+//       linear_extrude(height=length, center=true, scale=scale)
 //           polygon(path);
 //       children();
 //   }
@@ -2973,8 +2339,9 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 //   }
 //
 // Example(NORENDER): Using Pre-defined Geometry
-//   geom = atype=="perim"? attach_geom(two_d=true, path=path, extent=false) :
-//       atype=="extents"? attach_geom(two_d=true, path=path, extent=true) :
+//   r = max([for(pt=path) norm(pt)]);
+//   geom = atype=="perim"? attach_geom(two_d=true, region=[path], extent=false) :
+//       atype=="extents"? attach_geom(two_d=true, region=[path], extent=true) :
 //       atype=="circle"? attach_geom(two_d=true, r=r) :
 //       assert(false, "Bad atype");
 //   attachable(anchor, spin, orient, geom=geom) {
@@ -3107,9 +2474,9 @@ module corner_profile(corners=CORNERS_ALL, except=[], r, d, convexity=10) {
 
 module attachable(
     anchor, spin, orient,
-    size, size2, shift,
+    _named, size, size2, shift,
     r,r1,r2, d,d1,d2, l,h,
-    vnf, path, region,
+    vnf, path, region, scale,
     extent=true,
     cp=[0,0,0],
     offset=[0,0,0],
@@ -3118,10 +2485,14 @@ module attachable(
     axis=UP,override,
     geom,
     parts=[],
-    expose_tags=false, keep_color=false
+    expose_tags=false, keep_color=false, no_children=false
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     dummy1 =
-        assert($children==2, "\nattachable() expects exactly two children: the shape to manage, and the union of all attachment candidates.")
+        assert(is_bool(no_children))
+        assert(!no_children && $children==2 || no_children && $children==1,
+               no_children ? "\nattachable() with no_children=true expects only one child (the shape to manage)."
+                           : "\nattachable() expects exactly two children: the shape to manage, and the union of all attachments.")
         assert(is_undef(anchor) || is_vector(anchor) || is_string(anchor), str("Invalid anchor: ",anchor))
         assert(is_undef(spin) || is_finite(spin), str("\nInvalid spin: ",spin))
         assert(is_undef(orient) || is_vector(orient,3), str("\nInvalid orient: ",orient));
@@ -3136,41 +2507,45 @@ module attachable(
         attach_geom(
             size=size, size2=size2, shift=shift,
             r=r, r1=r1, r2=r2, h=h,
-            d=d, d1=d1, d2=d2, l=l,
+            d=d, d1=d1, d2=d2, l=l, scale=scale,
             vnf=vnf, region=region, extent=extent,
             cp=cp, offset=offset, anchors=anchors,
             two_d=two_d, axis=axis, override=override
         );
-    m = _attach_transform(anchor,spin,orient,geom);
+    final_geom=_change_anchors(geom);
+    m = _attach_transform(anchor,spin,orient,final_geom);
     multmatrix(m) {
         $parent_anchor = anchor;
         $parent_spin   = spin;
         $parent_orient = orient;
-        $parent_geom   = geom;
-        $parent_size   = _attach_geom_size(geom);
+        $parent_geom   = final_geom;
+        $parent_size   = _attach_geom_size(final_geom);
         $attach_to   = undef;
         $anchor_override=undef;
         $attach_alignment=undef;
         $parent_parts = parts;
         $anchor_inside = false;
-        if (expose_tags || _is_shown()){
+        $change_anchors = undef;
+        if (!$hide_this && (expose_tags || _is_shown())){
             if (!keep_color)
-                _color($color)
+                _color($color[0],$color[1])
                   _show_ghost() children(0);
             else {
                 $save_color=undef; // Force color_this() color in effect to persist for the entire object
                 _show_ghost() children(0);
             }
         }
-        let(
-            $ghost_this=false,
-            $highlight_this=false,
-            $tag=default($save_tag,$tag),
-            $save_tag=undef,
-            $color=default($save_color,$color),
-            $save_color=undef
-        )
-        children(1);
+        if (!no_children)
+            let(
+                $hide_this=false,
+                $ghost_this=false,
+                $highlight_this=false,
+                $tag=default($save_tag,$tag),
+                $save_tag=undef,
+                $color=default($save_color,$color),
+                $save_color=undef
+            )
+            children(1);
    }
 }
 
@@ -3225,8 +2600,8 @@ function _is_geometry(entry) = is_list(entry) && is_string(entry[0]);
 //   mat = reorient(anchor, spin, [orient], r1=|d1=, r2=|d2=, l=, [axis=], ...);
 //   vnf = reorient(anchor, spin, [orient], r1=|d1=, r2=|d2=, l=, [axis=], p=, ...);
 // Usage: Spheroid/Ovoid Geometry
-//   mat = reorient(anchor, spin, [orient], r|d=, ...);
-//   vnf = reorient(anchor, spin, [orient], r|d=, p=, ...);
+//   mat = reorient(anchor, spin, [orient], r=|d=, ...);
+//   vnf = reorient(anchor, spin, [orient], r=|d=, p=, ...);
 // Usage: Extruded Path/Polygon Geometry
 //   mat = reorient(anchor, spin, [orient], path=, l=|h=, [extent=], ...);
 //   vnf = reorient(anchor, spin, [orient], path=, l=|h=, [extent=], p=, ...);
@@ -3234,8 +2609,8 @@ function _is_geometry(entry) = is_list(entry) && is_string(entry[0]);
 //   mat = reorient(anchor, spin, [orient], region=, l=|h=, [extent=], ...);
 //   vnf = reorient(anchor, spin, [orient], region=, l=|h=, [extent=], p=, ...);
 // Usage: VNF Geometry
-//   mat = reorient(anchor, spin, [orient], vnf, [extent], ...);
-//   vnf = reorient(anchor, spin, [orient], vnf, [extent], p=, ...);
+//   mat = reorient(anchor, spin, [orient], vnf=, [extent=], ...);
+//   vnf = reorient(anchor, spin, [orient], vnf=, [extent=], p=, ...);
 //
 // Description:
 //   Given anchor, spin, orient, and general geometry info for a managed volume, this calculates
@@ -3248,16 +2623,10 @@ function _is_geometry(entry) = is_list(entry) && is_string(entry[0]);
 //   If `p` contains a path, a new path is returned with the vertices transformed by the matrix.
 //   If `p` contains a point, a new point is returned, transformed by the matrix.
 //   .
-//   If `$attach_to` is not defined, then the following transformations are performed in order:
-//   * Translates so the `anchor` point is at the origin (0,0,0).
-//   * Rotates around the Z axis by `spin` degrees counter-clockwise.
-//   * Rotates so the top of the part points toward the vector `orient`.
-//   .
-//   If `$attach_to` is defined, as a consequence of `attach(from,to)`, then
-//   the following transformations are performed in order:
-//   * Translates this part so its anchor position matches the parent's anchor position.
-//   * Rotates this part so its anchor direction vector exactly opposes the parent's anchor direction vector.
-//   * Rotates this part so its anchor spin matches the parent's anchor spin.
+//   The following transformations are performed in order:
+//   * Translate so the `anchor` point is at the origin (0,0,0).
+//   * Rotate around the Z axis by `spin` degrees counter-clockwise.
+//   * In 3D, totate so the top of the part points toward the vector `orient`.
 //   .
 //   For a step-by-step explanation of attachments, see the [Attachments Tutorial](Tutorial-Attachment-Basic-Positioning).
 //
@@ -3279,16 +2648,19 @@ function _is_geometry(entry) = is_list(entry) && is_string(entry[0]);
 //   vnf = The [VNF](vnf.scad) of the volume.
 //   path = The path to generate a polygon from.
 //   region = The region to generate a shape from.
-//   extent = If true, calculate anchors by extents, rather than intersection.  Default: false.
+//   extent = If true, calculate anchors by extents, rather than intersection.  Default: true.
+//   cp = If given, specifies the centerpoint of the volume for an object whose anchor center is not at its true center.  All of the directional anchors shift by this vector.  Default: `[0,0,0]`
 //   cp = If given, specifies the centerpoint of the volume.  Default: `[0,0,0]`
-//   offset = If given, offsets the perimeter of the volume around the centerpoint.
+//   offset = If given, offsets the non-centered anchor components, while leaving centered components (including CENTER itself) unchanged. Ignored for region, extrusion, and VNF geometries.
 //   anchors = If given as a list of anchor points, allows named anchor points.
 //   two_d = If true, the attachable shape is 2D.  If false, 3D.  Default: false (3D)
 //   axis = The vector pointing along the axis of a geometry.  Default: UP
+//   override = Function or lookup table overriding computed anchor positions, directions, and spins. See {{attachable()}} for supported geometry types and return formats.
+//   geom = If given, uses pre-defined geometry produced by {{attach_geom()}} instead of the individual geometry arguments.
 //   p = The VNF, path, or point to transform.
 function reorient(
     anchor, spin, orient,
-    size, size2, shift,
+    _named, size, size2, shift,
     r,r1,r2, d,d1,d2, l,h,
     vnf, path, region,
     extent=true,
@@ -3299,7 +2671,8 @@ function reorient(
     axis=UP, override, 
     geom,
     p=undef
-) = 
+) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") : 
     assert(is_undef(anchor) || is_vector(anchor) || is_string(anchor), str("\nInvalid anchor: ",anchor))
     assert(is_undef(spin) || is_finite(spin), str("\nInvalid spin: ",spin))
     assert(is_undef(orient) || is_vector(orient,3), str("\nInvalid orient: ",orient))
@@ -3330,8 +2703,8 @@ function reorient(
 // Topics: Attachments
 // See Also: reorient(), attachable()
 // Usage:
-//   a = named_anchor(name, pos, [orient], [spin]);
-//   a = named_anchor(name, [pos], rot=, [flip=]);
+//   a = named_anchor(name, pos, [orient], [spin], [info=]);
+//   a = named_anchor(name, [pos], rot=, [flip=], [info=]);
 // Description:
 //   Creates an anchor data structure.  You can specify the position, orient direction and spin directly.
 //   Alternatively for the 3D case you can give a 4×4 rotation matrix, which can specify the orient and spin, and optionally
@@ -3347,10 +2720,13 @@ function reorient(
 //   info = structure listing info to be propagated to the attached child, e.g. "edge_anchor"
 //   rot = A 4×4 rotations matrix, which may include a translation
 //   flip = If true, flip the anchor the opposite direction.  Default: false
-function named_anchor(name, pos, orient, spin, rot, flip, info) =
+function named_anchor(name, pos, orient, spin, _named, rot, flip, info) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+  assert(is_vector(orient) || is_undef(orient), "\norient must be a vector")
   assert(num_defined([orient,spin])==0 || num_defined([rot,flip])==0, "\nCannot mix orient or spin with rot or flip.")
   assert(num_defined([pos,rot])>0, "\nMust give pos or rot")
-  is_undef(rot) ? [name, pos, default(orient,UP), default(spin,0), if (info) info]
+  let(orient=point3d(default(orient,UP)))
+  is_undef(rot) ? [name, pos, orient, default(spin,0), if (info) info]
  : 
   let(
       flip = default(flip,false),
@@ -3366,6 +2742,59 @@ function named_anchor(name, pos, orient, spin, rot, flip, info) =
   )
   [name, pos, dir, spin, if (info) info];
   
+
+// Module: change_anchors()
+// Synopsis: Changes the named anchors inherited from the parent
+// Topics: Attachments
+// See Also: named_anchor(), attachable()
+// Usage:
+//   change_anchors([named],[alias=],[remove=]) PARENT() CHILDREN;
+// Description:
+//   Modifies the named anchors propagated an object or adds new named anchors.  The `named`
+//   parameter gives a list of new or replacement named anchors, specified in the usual way with
+//   {{named_anchor()}}. The `alias` parameter specifies a list of pairs of the form `[newname,
+//   anchor]` where `newname` is a new anchor name and `anchor` is an existing anchor for the
+//   object, either a named anchor or a regular anchor. The existing anchor is propagated to the
+//   child under the new name.  The old name is not changed, and is also propagated to the child.
+//   The `remove` parameter removes named anchors defined by the object so they are not propagated
+//   to the child. You can use it to remove an anchor that you have aliased so that only the new
+//   name propagates to the child.
+//   .
+//   This works by setting a `$change_anchors`, which is interpreted by the first `attachable()`
+//   child invocation.
+// Arguments:
+//   named = list of named anchors to add
+//   ---
+//   alias = list of string pairs of the form [newname,oldname] creating named anchor aliases
+//   remove = list of strings giving anchors to remove
+// Side Effects:
+//   Sets `$change_anchors`.  
+
+function _change_anchors(geom) = 
+    is_undef($change_anchors) || geom==[] ? geom
+  :
+    let(
+         named=default($change_anchors[0],[]),
+         alias=default($change_anchors[1],[]),
+         remove=default($change_anchors[2],[]),
+         oldanch = last(geom),
+         allremove = concat(column(named,0), remove),
+         keepanch = [for(anch=oldanch) if (!in_list(anch[0],allremove)) anch],
+         aliasanch = [for(name=alias) list_set(_find_anchor(name[1],geom),0,name[0])],
+         newanch = concat(keepanch, aliasanch, named),
+         new_geom = list_set(geom,-1,newanch)
+    )
+    new_geom;
+
+
+
+module change_anchors(named=undef, _named, alias=undef, remove=undef)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
+  $change_anchors = [named, alias, remove];
+  children();
+}  
+
 
 // Function: attach_geom()
 // Synopsis: Returns the internal geometry description of an attachable object.
@@ -3384,7 +2813,7 @@ function named_anchor(name, pos, orient, spin, rot, flip, info) =
 // Usage: Cylindrical Geometry
 //   geom = attach_geom(r=|d=, l=|h=, [axis=], ...);
 // Usage: Conical Geometry
-//   geom = attach_geom(r1|d1=, r2=|d2=, l=, [axis=], ...);
+//   geom = attach_geom(r1=|d1=, r2=|d2=, l=, [axis=], ...);
 // Usage: Spheroid/Ovoid Geometry
 //   geom = attach_geom(r=|d=, ...);
 // Usage: Extruded 2D Path/Polygon/Region Geometry
@@ -3413,12 +2842,12 @@ function named_anchor(name, pos, orient, spin, rot, flip, info) =
 //   vnf = The [VNF](vnf.scad) of the volume.
 //   region = The region to generate a shape from.
 //   extent = If true, calculate anchors by extents, rather than intersection.  Default: true.
-//   cp = If given, specifies the centerpoint of the volume.  Default: `[0,0,0]`
-//   offset = If given, offsets the perimeter of the volume around the centerpoint.
+//   cp = If given, specifies the centerpoint of the volume for an object whose anchor center is not at its true center.  All of the directional anchors shift by this vector.  Default: `[0,0,0]`
+//   offset = If given, offsets the non-centered anchor components, while leaving centered components (including CENTER itself) unchanged. Ignored for region, extrusion, and VNF geometries.
 //   anchors = If given as a list of anchor points, allows named anchor points.
 //   two_d = If true, the attachable shape is 2D.  If false, 3D.  Default: false (3D)
 //   axis = The vector pointing along the axis of a geometry.  Default: UP
-//   override = Function that takes an anchor and returns a pair `[position,direction,spin]` to use for that anchor to override the normal one.  You can also supply a lookup table that is a list of `[anchor, [position, direction,spin]]` entries.  If the direction/position/spin that is returned is undef then the default is used.
+//   override = Function or lookup table overriding vector anchors with `[position, direction, spin, info]`. See {{attachable()}} for supported geometry types and optional fields.
 //
 // Example(NORENDER): Null/Point Shape
 //   geom = attach_geom();
@@ -3489,7 +2918,7 @@ function named_anchor(name, pos, orient, spin, rot, flip, info) =
 
 
 function attach_geom(
-    size, size2,
+    _named, size, size2,
     shift, scale, twist,
     r,r1,r2, d,d1,d2, l,h,
     vnf, region,
@@ -3500,6 +2929,7 @@ function attach_geom(
     two_d=false,
     axis=UP, override
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 0 are accepted)") :
     assert(is_bool(extent))
     assert(is_vector(cp) || is_string(cp))
     assert(is_vector(offset))
@@ -3538,6 +2968,7 @@ function attach_geom(
               : ["vnf_isect", vnf, over_f, cp, offset, anchors]
     ) : !is_undef(region)? (
         assert(is_region(region),2)
+        assert(is_undef(override), "\nThe override geometry parameter is not supported by region or extrusion geometry")
         let( l = default(l, h) )
         two_d==true
           ? assert(is_undef(l), "\nCannot give l/h with region anchor types (when two_d is set).")
@@ -3571,17 +3002,19 @@ function attach_geom(
             assert(is_num(r2) || is_vector(r2,2))
             assert(is_num(l))
             assert(is_vector(shift,2))
-            ["conoid", r1, r2, l, shift, axis, cp, offset, anchors]
+            ["conoid", r1, r2, l, shift, axis, over_f, cp, offset, anchors]
         ) : (
             two_d? (
                 assert(is_num(r1) || is_vector(r1,2))
-                ["ellipse", r1, cp, offset, anchors]
+                ["ellipse", r1, over_f, cp, offset, anchors]
             ) : (
                 assert(is_num(r1) || is_vector(r1,3))
+                assert(is_undef(override), "\nThe override geometry parameter is not supported by spheroid geometry")
                 ["spheroid", r1, cp, offset, anchors]
             )
         )
     ) :
+    assert(is_undef(override), "\nThe override geometry parameter is not supported by point geometry")
     two_d?     ["point2d", cp, offset, anchors]
     : ["point", cp, offset, anchors];
 
@@ -3589,18 +3022,23 @@ function attach_geom(
 // Function: define_part()
 // Synopsis: Creates an attachable part data structure.
 // Topics: Attachments
-// See Also: attachable()
+// See Also: attachable(), attach_part(), parent_part()
 // Usage:
 //   part = define_part(name, geom, [inside=], [T=]);
 // Description:
 //   Create a named attachable part that can be passed in the `parts` parameter of {{attachable()}}
-//   and then selected using {{attach_part()}}.
+//   and then selected using {{attach_part()}}.  You can create a simple part or a compound part.
+//   A simple part has a single geometry and associated transformation matrix and `inside` flag.
+//   A compound part is a part with multiple components that can be indexed numerically.  To create
+//   a compound part either `geom` should be a list of geometries or `T` a list of transformations,
+//   or they should both be lists of compatible length. A single geometry or transformation,
+//   including a one-element list, is repeated to match the other list.
 // Arguments:
 //   name = name of part
-//   geom = geometry of part produced by {{attach_geom()}}
+//   geom = geometry of part (or list for compound parts) produced by {{attach_geom()}}
 //   ---
 //   inside = if true, reverse the attachment direction for children.  Default: false
-//   T = Transformation to apply to children.  Default: IDENT
+//   T = Transformation to apply to children (or list for compound parts).  Default: IDENT
 // Example(3D): This example shows how to create a custom object with two different parts that are both transformed away from the origin.  The basic object is two cylinders with a cube shaped attachment geometry that doesn't match the object well.  The "left" and "right" parts attach to each of the two cylinders.  
 //   module twocyl(d, sep, h, ang=20) 
 //   {
@@ -3621,19 +3059,57 @@ function attach_geom(
 //     color("pink")attach_part("left")attach(TOP,BOT) cuboid(3);
 //     color("green")attach_part("right")attach(TOP,BOT) cuboid(3);    
 //   }
+// Example(3D): This example shows a custom object with a compound part.  The "cube" part provides access to all the cubes in the ring by index number.  
+//  $fn=18;
+//  module cube_ring(size, r, n)
+//  {
+//    size = force_list(size,3);
+//    Tlist = zrot_copies(n=n, r=r);
+//    parts = [ define_part("cube",
+//                          attach_geom(size=size),
+//                          T=Tlist)];
+//    attachable(r=r, h=size.z, parts=parts){
+//      for(T=Tlist) multmatrix(T) cuboid(size);
+//      children();
+//    }
+//  }
+//  cube_ring(14, 30, 7){
+//     color("orange")
+//       attach(TOP,BOT) cuboid([3,52,1]);
+//     color("lightblue")
+//       attach_part("cube",1) attach(TOP,BOT) cyl(d1=9,d2=4,h=5);
+//     color("pink")
+//       attach_part("cube",-1) attach(TOP,TOP) cyl(d1=9,d2=4,h=5);
+//  }   
 
-function define_part(name, geom, inside=false, T=IDENT) =
-  assert(is_string(name), "\n'name' must be a string.")
-  assert(_is_geometry(geom), "\ngeometry appears invalid.")
-  assert(is_bool(inside), "\n'inside' must be boolean.")
-  assert(is_matrix(T,4), "\nT must be a 4×4 transformation matrix.")
-  [name, geom, inside, T];
+function define_part(name, geom, _named, inside=false, T=IDENT) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+  let(
+       geom_n = _is_geometry(geom) ? 1 : assert(is_list(geom), "\ngeom is invalid") len(geom),
+       T_n = is_matrix(T) ? 1
+           : assert(is_consistent(T, ident(4)), "\nT must be a transformation or list of transformations")
+             len(T)
+  )
+  assert(geom_n>0 && T_n>0, "\ngeom and T lists must not be empty.")
+  assert(geom_n==T_n || geom_n==1 || T_n==1, "\ngeom and T have inconsistent lengths")
+  let(
+       n = max(T_n,geom_n),
+       geom_list = _is_geometry(geom) ? repeat(geom,n)
+                 : geom_n==1 ? repeat(geom[0],n) : geom,
+       T = is_matrix(T) ? repeat(T,n)
+         : T_n==1 ? repeat(T[0],n) : T,
+       inside = is_bool(inside) ? repeat(inside,n)
+              : assert(is_bool_list(inside,n), str("\ninside must be a boolean list with length ",n))
+                inside
+  )
+  let(
+       partlist = [for(i=[0:n-1]) [geom_list[i], inside[i], T[i]]]
+  )
+  [name, partlist];
 
 
 
-
-
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////////
 //
 // Attachment internal functions
 
@@ -3659,63 +3135,80 @@ function _attach_geom_2d(geom) =
 /// Description:
 ///   Returns the `[X,Y,Z]` bounding size for the given attachment geometry description.
 function _attach_geom_size(geom) =
-    let( type = geom[0] )
-    type == "point"? [0,0,0] :
-    type == "point2d"? [0,0] :
-    type == "prismoid"? ( //size, size2, shift, axis
+    let(type=geom[0])
+    type=="point" ? [0,0,0] :
+    type=="point2d" ? [0,0] :
+    type=="prismoid" ? (
         let(
-            size=geom[1], size2=geom[2], shift=point2d(geom[3]),
-            maxx = max(size.x,size2.x),
-            maxy = max(size.y,size2.y),
-            z = size.z
-        ) [maxx, maxy, z]
-    ) : type == "conoid"? ( //r1, r2, l, shift
+            size=[for(v=geom[1]) max(0,v)],
+            size2=[for(v=geom[2]) max(0,v)],
+            shift=geom[3],
+            corners=[for(z=[-1,1], x=[-1,1], y=[-1,1])
+                point3d(v_mul(z<0 ? point2d(size)/2 : size2/2,[x,y])
+                        + (z<0 ? [0,0] : shift), z*size.z/2)],
+            bounds=pointlist_bounds(rot(from=UP,to=geom[4],p=corners))
+        ) bounds[1]-bounds[0]
+    ) : type=="conoid" ? (
         let(
-            r1=geom[1], r2=geom[2], l=geom[3],
-            shift=point2d(geom[4]), axis=point3d(geom[5]),
-            rx1 = default(r1[0],r1),
-            ry1 = default(r1[1],r1),
-            rx2 = default(r2[0],r2),
-            ry2 = default(r2[1],r2),
-            maxxr = max(rx1,rx2),
-            maxyr = max(ry1,ry2)
-        )
-        approx(axis,UP)? [2*maxxr,2*maxyr,l] :
-        approx(axis,RIGHT)? [l,2*maxyr,2*maxxr] :
-        approx(axis,BACK)? [2*maxxr,l,2*maxyr] :
-        [2*maxxr, 2*maxyr, l]
-    ) : type == "spheroid"? ( //r
-        let( r=geom[1] )
-        is_num(r)? [2,2,2]*r : v_mul([2,2,2],point3d(r))
-    ) : type == "vnf_extent" || type=="vnf_isect"? ( //vnf
+            r1=force_list(geom[1],2), r2=force_list(geom[2],2),
+            m=rot(from=UP,to=geom[5]),
+            bot=apply(m,[0,0,-geom[3]/2]),
+            top=apply(m,point3d(geom[4],geom[3]/2))
+        ) [for(i=[0:2]) let(
+                b=norm([r1.x*m[i][0],r1.y*m[i][1]]),
+                t=norm([r2.x*m[i][0],r2.y*m[i][1]])
+            ) max(bot[i]+b,top[i]+t)-min(bot[i]-b,top[i]-t)]
+    ) : type=="spheroid" ? 2*force_list(geom[1],3)
+    : in_list(type,["vnf_extent","vnf_isect"]) ? (
+        geom[1]==EMPTY_VNF ? [0,0,0] :
+        let(bounds=pointlist_bounds(geom[1][0])) bounds[1]-bounds[0]
+    ) : in_list(type,["extrusion_isect","extrusion_extent"]) ? (
         let(
-            vnf = geom[1]
-        ) vnf==EMPTY_VNF? [0,0,0] :
-        let(
-            mm = pointlist_bounds(geom[1][0]),
-            delt = mm[1]-mm[0]
-        ) delt
-    ) : type == "extrusion_isect" || type == "extrusion_extent"? ( //path, l
-        let(
-            mm = pointlist_bounds(flatten(geom[1])),
-            delt = mm[1]-mm[0]
-        ) [delt.x, delt.y, geom[2]]
-    ) : type == "trapezoid"? ( //size, size2
-        let(
-            size=geom[1], size2=geom[2], shift=geom[3],
-            maxx = max(size.x,size2+abs(shift))
-        ) [maxx, size.y]
-    ) : type == "ellipse"? ( //r
-        let( r=geom[1] )
-        is_num(r)? [2,2]*r : v_mul([2,2],point2d(r))
-    ) : type == "rgn_isect" || type == "rgn_extent"? ( //path
-        let(
-            mm = pointlist_bounds(flatten(geom[1])),
-            delt = mm[1]-mm[0]
-        ) [delt.x, delt.y]
-    ) :
-    assert(false, "\nUnknown attachment geometry type.");
+            points=flatten(geom[1]),
+            twist=geom[3], sc=geom[4], shift=geom[5]
+        ) twist==0 ?
+            let(bounds=pointlist_bounds(concat(points,[for(p=points) v_mul(sc,p)+shift])))
+            [each bounds[1]-bounds[0], abs(geom[2])]
+          : let(bounds=[for(p=points) [for(i=[0:1])
+                    _attach_sweep_coord_bounds(p,i,sc[i]-1,shift[i],-twist)]])
+            [for(i=[0:1]) max([for(b=bounds) b[i][1]])-min([for(b=bounds) b[i][0]]), abs(geom[2])]
+    ) : type=="trapezoid" ? (
+        let(size=geom[1], size2=geom[2], shift=geom[3])
+        [max(size.x/2,shift+size2/2)-min(-size.x/2,shift-size2/2), abs(size.y)]
+    ) : type=="ellipse" ? 2*force_list(geom[1],2)
+    : in_list(type,["rgn_isect","rgn_extent"]) ? (
+        let(bounds=pointlist_bounds(flatten(geom[1]))) bounds[1]-bounds[0]
+    ) : assert(false, "\nUnknown attachment geometry type.");
 
+
+/// Bound one coordinate of a vertex under simultaneous linear scale, twist, and shift.
+/// Its second-derivative zeros divide the first derivative into monotonic intervals.
+/// Consecutive second-derivative zeros are at least 120 degrees apart in sweep angle,
+/// so 90-degree brackets isolate them, even when the scale changes sign.
+function _attach_sweep_coord_bounds(p, i, k, shift, angle) =
+    let(
+        a=p[i], b=i==0 ? -p.y : p.x,
+        w=angle*PI/180,
+        q=function(u) a*cos(angle*u)+b*sin(angle*u),
+        dq=function(u) w*(-a*sin(angle*u)+b*cos(angle*u)),
+        f=function(u) (1+k*u)*q(u)+shift*u,
+        df=function(u) k*q(u)+(1+k*u)*dq(u)+shift,
+        ddf=function(u) 2*k*dq(u)-(1+k*u)*w*w*q(u),
+        n=max(1,ceil(abs(angle)/90)),
+        inflections=_attach_bracket_roots(ddf,[for(j=[0:n]) j/n]),
+        stationary=_attach_bracket_roots(df,concat([0],inflections,[1])),
+        values=[f(0),f(1),for(u=stationary) f(u)]
+    ) [min(values),max(values)];
+
+
+function _attach_bracket_roots(f, knots) = [
+    for(i=[0:1:len(knots)-2]) let(
+        a=knots[i], b=knots[i+1], fa=f(a), fb=f(b)
+    ) if (a<b)
+        if (fa==0) a
+        else if (fa*fb<0) root_find(f,a,b),
+    if (f(last(knots))==0) last(knots)
+];
 
 
 /// Internal Function: _attach_geom_edge_path()
@@ -3767,7 +3260,7 @@ function _attach_geom_edge_path(geom, edge) =
                 if (edge.y) xrot(yang-90, p=sign(axy.y)*BACK),
                 if (edge.z) [0,0,sign(edge.z)]
             ], 
-            segvec = cross(unit(vecs[1]), unit(vecs[0])),
+            segvec = unit(cross(unit(vecs[1]), unit(vecs[0])), unit(ep2-ep1,RIGHT)),
             seglen = norm(ep2 - ep1),
             path = [
                 cp - segvec * seglen/2,
@@ -3838,9 +3331,9 @@ function _attach_transform(anchor, spin, orient, geom, p) =
         spin=default(spin,0),
         orient=default(orient,UP),
         two_d = _attach_geom_2d(geom),
-        m = is_def($attach_to) ?   // $attach_to is the attachment point on this object
-              (                       // which will attach to the parent
-                   let(                           
+        m = is_def($attach_to) ?   // $attach_to is this object's attachment point
+              (                    // that will attach to the parent
+                   let(
                         anch = _find_anchor($attach_to, geom),
                         // if $anchor_override is set it defines the object position anchor (but note not direction or spin).  
                         // Otherwise we use the provided anchor for the object.  
@@ -3883,29 +3376,11 @@ function _get_cp(geom) =
     let(cp=select(geom,-3))
     is_vector(cp) ? cp
   : let(
-        type = in_list(geom[0],["vnf_extent","vnf_isect"]) ? "vnf"
-             : in_list(geom[0],["rgn_extent","rgn_isect"]) ? "path"
-             : in_list(geom[0],["extrusion_extent","extrusion_isect"]) ? "xpath"
-             : "other"
-    )
-    assert(type!="other", "\nInvalid cp value.")
-    cp=="centroid" ? (
-       type=="vnf" && (len(geom[1][0])==0 || len(geom[1][1])==0) ? [0,0,0] :
-       [each centroid(geom[1]), if (type=="xpath") 0]
-    )
-  : let(points = type=="vnf"?geom[1][0]:flatten(force_region(geom[1])))
-    cp=="mean" ? [each mean(points), if (type=="xpath") 0]
-  : cp=="box" ?[each  mean(pointlist_bounds(points)), if (type=="xpath") 0]
-  : assert(false,"\nInvalid cp specification.");
-
-
-function _get_cp(geom) =
-    let(cp=select(geom,-3))
-    is_vector(cp) ? cp
-  : let(
         is_vnf = in_list(geom[0],["vnf_extent","vnf_isect"])
     )
     cp == "centroid" ? (
+       assert(is_vnf || in_list(geom[0],["rgn_extent","rgn_isect","extrusion_extent","extrusion_isect"]),
+              "\ncp=\"centroid\" is allowed only for VNF, region, and extruded-region attachment geometries.")
        is_vnf && len(geom[1][1])==0
           ? [0,0,0]
           : centroid(geom[1])
@@ -3941,6 +3416,12 @@ function _three_edge_corner_dir(facevecs,edges) =
            v3 = unit(line[1]-line[0],UP)
        )
        unit(v3,UP);
+
+// Optional fifth field of a resolved anchor. An empty override clears native info.
+function _anchor_info(override, native) =
+    let(info = default(override[3], native))
+    assert(is_undef(override[3]) || is_struct(override[3]), "\nAnchor override info must be a struct.")
+    [if (is_def(info) && info!=[]) info];
 
 function _find_anchor(anchor, geom)=
     is_string(anchor)? (
@@ -4033,9 +3514,9 @@ function _find_anchor(anchor, geom)=
 
             // If the anchor is an edge anchor and not horizontal we point spin UP
             // If the anchor is horizontal edge we point spin clockwise:
-            //     cross product of UP with the edge direction will point OUT if we are on top and edge direction
-            //     is correct.  We check if it points out by comparing to the final_dir which points out at that edge,
-            //     with a correction for top/bottom (anchor.z).  
+            //     cross product of UP with the edge direction points OUT if we are on top and edge
+            //     direction is correct.  We check if it points out by comparing to the final_dir
+            //     which points out at that edge, with a correction for top/bottom (anchor.z).
             // Otherwise use the standard BACK/UP definition
             // The precomputed oang value seems to be wrong, at least when axis!=UP
             spin = is_def(edgedir) && degenerate ? _compute_spin(final_dir, unit(((BACK+RIGHT)*edgedir)*edgedir))
@@ -4044,7 +3525,8 @@ function _find_anchor(anchor, geom)=
                                                    edgedir * (approx(unit(cross(UP,edgedir)),unit([final_dir.x,final_dir.y,0])*anchor.z) ? 1 : -1))
                  : _compute_spin(final_dir, final_dir==DOWN || final_dir==UP ? BACK : UP)
         ) [anchor, final_pos, final_dir, default(override[2],spin),
-           if (is_def(edgeang)) [["edge_angle",edgeang],["edge_length",edgelen], ["vec", endvecs]]]
+           each _anchor_info(override, is_undef(edgeang) ? undef :
+                             [["edge_angle",edgeang],["edge_length",edgelen],["vec",endvecs]])]
     ) : type == "conoid"? ( //r1, r2, l, shift, axis
         let(
             rr1=geom[1],
@@ -4052,6 +3534,7 @@ function _find_anchor(anchor, geom)=
             length=geom[3],
             shift=point2d(geom[4]),
             axis=point3d(geom[5]),
+            override = geom[6](anchor),
             r1 = is_num(rr1)? [rr1,rr1] : point2d(rr1),
             r2 = is_num(rr2)? [rr2,rr2] : point2d(rr2),
             anch = rot(from=axis, to=UP, p=anchor),
@@ -4062,13 +3545,18 @@ function _find_anchor(anchor, geom)=
             dummy = assert(anch.z == sign(anch.z), str("\nThe ",axisname," component of an anchor for the cylinder/cone must be -1, 0, or 1.")),
             offset = rot(from=axis, to=UP, p=offset),
             u = (anch.z+1)/2,
-            // Returns [point,tangent_dir]
-            solve_ellipse = function (r,dir) approx(dir,[0,0]) ? [[0,0],[0,0]]
-                                            : let(
-                                                  x = r.x*dir.x*r.y / sqrt(dir.x^2*r.y^2+dir.y^2*r.x^2),
-                                                  y = r.x*dir.y*r.y / sqrt(dir.x^2*r.y^2+dir.y^2*r.x^2)
-                                             )
-                                             [[x,y], unit([y*r.x^2,-x*r.y^2],CTR)],
+            /// Return the point and its clockwise derivative with respect to ray angle.
+            /// Retain tangent magnitudes so interpolation also works with unequal end ellipses.
+            solve_ellipse = function (r,dir)
+                approx(dir,[0,0]) || r==[0,0] ? [[0,0],[0,0]]
+              : let(
+                    d = unit(dir),
+                    den = d.x*d.x*r.y*r.y + d.y*d.y*r.x*r.x,
+                    pt = r.x==0 ? [0, approx(d.x,0) ? sign(d.y)*r.y : 0]
+                       : r.y==0 ? [approx(d.y,0) ? sign(d.x)*r.x : 0, 0]
+                       : r.x*r.y/sqrt(den)*d,
+                    tangent = den==0 ? [0,0] : [pt.y*r.x*r.x, -pt.x*r.y*r.y]/den
+                ) [pt,tangent],
             on_center = approx(point2d(anch), [0,0]),
             botdata = solve_ellipse(r1,point2d(anch)),
             topdata = solve_ellipse(r2,point2d(anch)),
@@ -4080,18 +3568,20 @@ function _find_anchor(anchor, geom)=
             obot = point3d(v_mul(r1,axy), -length/2),
             otop = point3d(v_mul(r2,axy)+shift, length/2),
             pos = point3d(cp) + lerp(bot,top,u) + offset,
-            sidevec = rot(from=UP, to=top==bot?UP:top-bot, p=point3d(normal)),
+            sidevec = unit(cross(top-bot,point3d(tangent)), point3d(axy)),
             vvec = anch==CENTER? UP : unit([0,0,anch.z],UP),
-            vec = on_center? unit(anch,UP)
+            apex = (anch.z==-1 && r1==[0,0]) || (anch.z==1 && r2==[0,0]),
+            vec = on_center || apex ? unit([0,0,anch.z],UP)
                 : approx(anch.z,0)? sidevec
-                : unit((sidevec+vvec)/2,UP),
+                : unit(sidevec+vvec,UP),
             pos2 = rot(from=UP, to=axis, p=pos),
             vec2 = anch==CENTER? UP : rot(from=UP, to=axis, p=vec),
                // Set spin for top/bottom to be clockwise
-            spin = anch.z!=0 && (!approx(anch.x,0) || !approx(anch.y,0)) ? _compute_spin(vec2,rot(from=UP,to=axis,p=point3d(tangent)*anch.z))
-                 : anch.z==0 && norm(anch)>EPSILON ? _compute_spin(vec2, (approx(vec2,DOWN) || approx(vec2,UP))?BACK:UP)
+            spin = apex ? _compute_spin(vec2, v_abs(vec2)==UP ? BACK : UP)
+                 : anch.z!=0 && (!approx(anch.x,0) || !approx(anch.y,0)) ? _compute_spin(vec2,rot(from=UP,to=axis,p=point3d(tangent)*anch.z))
+                 : anch.z==0 && norm(anch)>_EPSILON ? _compute_spin(vec2, (approx(vec2,DOWN) || approx(vec2,UP))?BACK:UP)
                  : oang
-        ) [anchor, pos2, vec2, spin]
+        ) [anchor, default(override[0],pos2), default(override[1],vec2),default(override[2], spin), each _anchor_info(override)]
     ) : type == "point"? (
         let(
             anchor = unit(point3d(anchor),CENTER),
@@ -4109,16 +3599,21 @@ function _find_anchor(anchor, geom)=
             rr = geom[1],
             r = is_num(rr)? [rr,rr,rr] : point3d(rr),
             anchor = unit(point3d(anchor),CENTER),
-            pos = point3d(cp) + v_mul(r,anchor) + point3d(offset),
-            vec = unit(v_mul(r,anchor),UP)
-        ) [anchor, pos, vec, oang]
+            /// Intersect the ray with the ellipsoid before applying anchor offsets.
+            outside = [for(i=[0:2]) if (r[i]==0 && anchor[i]!=0) i]!=[],
+            denom = norm([for(i=[0:2]) r[i]==0 ? 0 : anchor[i]/r[i]]),
+            surface = outside || denom==0 ? CENTER : anchor/denom,
+            pos = point3d(cp) + surface + point3d(offset),
+            vec = unit([for(i=[0:2]) r[i]==0 ? 0 : surface[i]/(r[i]*r[i])], unit(anchor,UP)),
+            spin = approx(point2d(vec),[0,0]) ? 0 : atan2(vec.y,vec.x)+90
+        ) [anchor, pos, vec, spin]
     ) : type == "vnf_isect"? ( //vnf
         let(
             vnf=geom[1],
             override = geom[2](anchor)
         )                                                   // CENTER anchors anchor on cp, "origin" anchors on [0,0]
-        approx(anchor,CTR)? [anchor, default(override[0],cp),default(override[1],UP),default(override[2], 0)] :     
-        vnf==EMPTY_VNF? [anchor, [0,0,0], unit(anchor), 0] :
+        approx(anchor,CTR)? [anchor, default(override[0],cp),default(override[1],UP),default(override[2], 0), each _anchor_info(override)] :
+        vnf==EMPTY_VNF? [anchor, [0,0,0], unit(anchor), 0, each _anchor_info(override)] :
         let(
             eps = 1/2048,
             points = vnf[0],
@@ -4164,15 +3659,14 @@ function _find_anchor(anchor, geom)=
             n = unit(sum(unorms)),
             oang = approx(point2d(n), [0,0])? 0 : atan2(n.y, n.x) + 90
         )
-        [anchor, default(override[0],pos),default(override[1], n),default(override[2], oang)]
+        [anchor, default(override[0],pos),default(override[1], n),default(override[2], oang), each _anchor_info(override)]
     ) : type == "vnf_extent"? ( //vnf
         let(
             vnf=geom[1],
             override = geom[2](anchor)
-            //,fd=echo(cp=cp)
         ) // CENTER anchors anchor on cp, "origin" anchors on [0,0]
-        approx(anchor,CTR)? [anchor, default(override[0],cp),default(override[1],UP),default(override[2], 0)] :     
-        vnf==EMPTY_VNF? [anchor, [0,0,0], unit(anchor,UP), 0] :
+        approx(anchor,CTR)? [anchor, default(override[0],cp),default(override[1],UP),default(override[2], 0), each _anchor_info(override)] :
+        vnf==EMPTY_VNF? [anchor, [0,0,0], unit(anchor,UP), 0, each _anchor_info(override)] :
         let(
             rpts = apply(rot(from=anchor, to=RIGHT) * move(point3d(-cp)), vnf[0]),
             maxx = max(column(rpts,0)),
@@ -4193,10 +3687,14 @@ function _find_anchor(anchor, geom)=
             vlist = [for(i=idx(veflist)) if (veflist[i][0]!=[]) veflist[i][0]],
             elist = [for(i=idx(veflist)) if (veflist[i][1]!=[] && !approx(rpts[veflist[i][1][0]],rpts[veflist[i][1][1]])) veflist[i][1]],
             flist = [for(i=idx(veflist)) if (veflist[i][2]!=[])  veflist[i][2]],
-            faceinfo = [for(face=flist) let(poly=select(vnf[0],face)) [polygon_area(poly), centroid(poly)]],  //[ area, centroid]
+            // Collapsed support faces carry no area and have no polygon centroid.
+            faceinfo = [for(face=flist)
+                          let(poly=select(vnf[0],face), area=polygon_area(poly))
+                          if (!is_finite(area) || !approx(area,0))
+                              [area, centroid(poly)]],  // [area, centroid]
             facearea = len(faceinfo)==0 ? 0 : sum(column(faceinfo,0)),
             basic_spin = _compute_spin(anchor, v_abs(anchor)==UP ? BACK: UP),
-            res = len(flist)>0 && !approx(facearea,0) ?
+            res = len(faceinfo)>0 && !approx(facearea,0) ?
                       let(
                           center = column(faceinfo,0)*column(faceinfo,1)/facearea
                       )
@@ -4219,8 +3717,8 @@ function _find_anchor(anchor, geom)=
                                      )
                                      _compute_spin(direction, flip*edgedir)
                                   :
-                                     let(  // Determine whether the edge is the right or wrong direction compared to the horizongal face
-                                           // which will determine what clockwise means so we can assign spin
+                                     let(  // Determine whether the edge is the right or wrong direction compared to the horizontal face
+                                           // which determines what clockwise means so we can assign spin
                                          face = select(vnf[1],edgefaces[horiz_face[0]]),
                                          endptidx=search(column(elist,0),face),
                                          hedge = elist[endptidx[0]!=[] ? 0:1],
@@ -4263,7 +3761,12 @@ function _find_anchor(anchor, geom)=
                              direc = unit(angles*normals)
                    )
                    [vnf[0][ulist[0]], direc, atan2(direc.y,direc.x)+90]
-        ) [anchor, default(override[0],res[0]),default(override[1],res[1]),default(override[2],res[2]),if (len(res)==3) res[2]]        
+        ) [anchor,
+           default(override[0],res[0]),
+           default(override[1],res[1]),
+           default(override[2],res[2]),
+           each _anchor_info(override, res[3])
+          ]        
     ) : type == "trapezoid"? ( //size, size2, shift, override
         let(all_comps_good = [for (c=anchor) if (c!=sign(c)) 1]==[])
         assert(all_comps_good, "\nAll components of an anchor for a rectangle/trapezoid must be -1, 0, or 1.")
@@ -4282,11 +3785,12 @@ function _find_anchor(anchor, geom)=
                 : anchor.y == 0? ( anchor.x == 0? BACK : svec )
                 : anchor.x == 0? [0,anchor.y,0]
                 : unit((svec + [0,anchor.y,0]) / 2, [0,anchor.y,0])
-        ) [anchor, pos, vec, 0]
+        ) [anchor, pos, vec, 0, each _anchor_info(override)]
     ) : type == "ellipse"? ( //r
         let(
             anchor = unit(_force_anchor_2d(anchor),[0,0]),
             r = force_list(geom[1],2),
+            override = geom[2](anchor), 
             pos = approx(anchor.x,0)
                 ? [0,sign(anchor.y)*r.y]
                 : let(
@@ -4297,7 +3801,7 @@ function _find_anchor(anchor, geom)=
                   [px,m*px],
             vec = approx(min(r),0)? (approx(norm(anchor),0)? BACK : anchor) :
                 unit([r.y/r.x*pos.x, r.x/r.y*pos.y],BACK)
-        ) [anchor, point2d(cp+offset)+pos, vec, 0]
+        ) [anchor, default(override[0],point2d(cp+offset)+pos),default(override[1], vec),default(override[2], 0), each _anchor_info(override)]
     ) : type == "rgn_isect"? ( //region
         let(
             anchor = _force_anchor_2d(anchor),
@@ -4342,9 +3846,9 @@ function _find_anchor(anchor, geom)=
                        path = rgn[indexed_pts[index[0]][0]],
                        ctr = indexed_pts[index[0]][1],
                        corner = select(path, [ctr-1,ctr,ctr+1]),
-                       normal = unit(unit(corner[0]-corner[1])+unit(corner[2]-corner[1]))
+                       normal = unit(line_normal(select(corner,0,1))+line_normal(select(corner,1,2)))
                   )
-                  [is_polygon_clockwise(path) ? -normal : normal, vector_angle(corner)]
+                  [is_polygon_clockwise(path) ? normal : -normal, vector_angle(corner)]
         ) [anchor, pos, dir[0], 0, if(len(dir)>1) [["corner_angle",dir[1]]]]
     ) : type=="extrusion_extent" || type=="extrusion_isect" ? (  // extruded region
         assert(in_list(anchor.z,[-1,0,1]), "\nThe Z component of an anchor for an extruded 2D shape must be -1, 0, or 1.")
@@ -4359,26 +3863,32 @@ function _find_anchor(anchor, geom)=
             shmat = move(lerp([0,0], shift, u)),
             scmat = scale(lerp([1,1], scale, u)),
             twmat = zrot(lerp(0, -twist, u)),
-            mat = shmat * scmat * twmat
+            mat = shmat * scmat * twmat,
+            cp=point2d(cp)
         )
         approx(anchor_xy,[0,0]) ? [anchor, apply(mat, point3d(cp,anchor.z*L/2)), unit(anchor, UP), oang] :
+        lerp([1,1],scale,u)==[0,0] ? [anchor, point3d(u*shift,anchor.z*L/2), unit([0,0,anchor.z],UP), 0] :
         let(
             newrgn = apply(mat, rgn),
             newgeom = attach_geom(two_d=true, region=newrgn, extent=type=="extrusion_extent", cp=cp),
-            topmat = anchor.z!=0 ? []
-                   : move(shift)*scale(scale)*zrot(-twist),
-            topgeom = anchor.z!=0? []
-                    : attach_geom(two_d=true, region=apply(topmat,rgn), extent=type=="extrusion_extent", cp=cp),
-            top2d =  anchor.z!=0? []
-                  : _find_anchor(anchor_xy, topgeom),
             result2d = _find_anchor(anchor_xy, newgeom),
             pos = point3d(result2d[1], anchor.z*L/2),
-            vec = anchor.z==0? rot(from=UP,to=point3d(top2d[1],L/2)-point3d(result2d[1]),p=point3d(result2d[2]))
-                : unit(point3d(result2d[2], anchor.z),UP),
-            oang = atan2(vec.y,vec.x) + 90
-        )
-        [anchor, pos, vec, oang]
-    ) :
+            sc = lerp([1,1],scale,u),
+            rp = [for(i=[0:1]) sc[i]==0 ? 0 : (result2d[1][i]-u*shift[i])/sc[i]],
+            /// Differentiate shift + scale * rotation with respect to sweep fraction.
+            velocity = shift + v_mul(scale-[1,1],rp)
+                     - twist*PI/180*v_mul(sc,[-rp.y,rp.x]),
+
+            normal = point2d(result2d[2]),
+            tangent = [normal.y, -normal.x],   // 90° cw rotation of the outward normal:
+                                               // the boundary's own tangent direction
+            sidevec = unit([L*normal.x, L*normal.y, -normal*velocity], point3d(normal)),
+            vec = anchor.z==0 ? sidevec : unit(sidevec+[0,0,anchor.z],UP),
+            oang = anchor.z==0 ? _compute_spin(vec, UP)
+                               : _compute_spin(vec, point3d(tangent), UP)
+        ) [anchor, pos, vec, oang]
+
+      ) :
     assert(false, "\nUnknown attachment geometry type.");
 
 
@@ -4431,20 +3941,22 @@ function _standard_anchors(two_d=false) = [
 // Module: show_anchors()
 // Synopsis: Shows anchors for the parent object.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: expose_anchors(), anchor_arrow(), anchor_arrow2d(), frame_ref()
 // Usage:
-//   PARENT() show_anchors([s], [std=], [custom=]);
+//   PARENT() show_anchors([s], [std=], [custom=], [show_labels=]);
 // Description:
 //   Show all standard anchors for the parent object.
 // Arguments:
 //   s = Length of anchor arrows.
 //   ---
-//   std = If true show standard anchors.  Default: true
-//   custom = If true show named anchors.  Default: true
+//   std = If true, show standard anchors. Default: true
+//   custom = If true, show named anchors. Default: true
+//   show_labels = If true, show custom anchor labels. Default: true
 // Example(FlatSpin,VPD=333):
 //   cube(50, center=true) show_anchors();
-module show_anchors(s=10, std=true, custom=true) {
+module show_anchors(s=10, _named, std=true, custom=true, show_labels=true) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     check = assert($parent_geom != undef);
     two_d = _attach_geom_2d($parent_geom);
     if (std) {
@@ -4457,33 +3969,31 @@ module show_anchors(s=10, std=true, custom=true) {
         }
     }
     if (custom) {
+        textsize = s/4;
         for (anchor=last($parent_geom)) {
-            attach(anchor[0],BOT) {
+            attach(anchor[0]) {
                 if(two_d) {
                     anchor_arrow2d(s, color="cyan");
                 } else {
                     anchor_arrow(s, color="cyan");
                 }
-                color("black")
-                tag("anchor-arrow") {
-                    xrot(two_d? 0 : 90) {
-                        back(s/3) {
-                            yrot_copies(n=2)
-                            up(two_d? 0.51 : s/30) {
-                                linear_extrude(height=0.01, convexity=12, center=true) {
-                                    text(text=anchor[0], size=s/4, halign="center", valign="center", font="Helvetica", $fn=36);
-                                }
-                            }
-                        }
+                if (show_labels) {
+                    color("white") tag("anchor-arrow") {
+                        if(two_d)
+                            back(s/2)
+                            square([s/4.5*len(anchor[0]), s*.37], center=true);
+                        else
+                            up(s*.45) xrot(90)
+                            cube([s/4.5*len(anchor[0]), s*.37, 0.01], center=true);
                     }
-                }
-                color([1, 1, 1, 1])
-                tag("anchor-arrow") {
-                    xrot(two_d? 0 : 90) {
-                        back(s/3) {
-                             cube([s/4.5*len(anchor[0]), s/3, 0.01], center=true);
-                        }
-                   }
+                    color("black") tag("anchor-arrow") {
+                        if(two_d)
+                            back(s/2)
+                            text(text=anchor[0], size=textsize, halign="center", valign="center", font="Liberation Sans", $fn=36);
+                        else
+                            up(s*.45) xrot(90) yrot_copies(n=2) up(s/30)
+                            text3d(text=anchor[0],h=.01, size=textsize, center=true, font="Liberation Sans", $fn=36);
+                    }
                 }
             }
         }
@@ -4492,10 +4002,11 @@ module show_anchors(s=10, std=true, custom=true) {
 }
 
 
+
 // Module: anchor_arrow()
 // Synopsis: Shows a 3d anchor orientation arrow.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: anchor_arrow2d(), show_anchors(), expose_anchors(), frame_ref(), generic_airplane()
 // Usage:
 //   anchor_arrow([s], [color], [flag], [anchor=], [orient=], [spin=]) [ATTACHMENTS];
@@ -4506,12 +4017,13 @@ module show_anchors(s=10, std=true, custom=true) {
 //   color = Color of the arrow.  Default: `[0.333, 0.333, 1]`
 //   flag = If true, draw the orientation flag on the arrowhead.  Default: true
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOT`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   anchor_arrow(s=20);
-module anchor_arrow(s=10, color=[0.333,0.333,1], flag=true, $tag="anchor-arrow", $fn=12, anchor=BOT, spin=0, orient=UP) {
+module anchor_arrow(s=10, color=[0.333,0.333,1], flag=true, _named, $tag="anchor-arrow", $fn=12, anchor=BOT, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     attachable(anchor,spin,orient, r=s/6, l=s) {
         down(s/2)
         recolor("gray") spheroid(d=s/6) {
@@ -4534,43 +4046,52 @@ module anchor_arrow(s=10, color=[0.333,0.333,1], flag=true, $tag="anchor-arrow",
 // Module: anchor_arrow2d()
 // Synopsis: Shows a 2d anchor orientation arrow.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: anchor_arrow(), show_anchors(), expose_anchors(), frame_ref()
 // Usage:
 //   anchor_arrow2d([s], [color]);
 // Description:
 //   Show an anchor orientation arrow.
 // Arguments:
-//   s = Length of the arrows.
+//   s = Length of the arrows.  Default: 10
 //   color = Color of the arrow.
 // Example:
 //   anchor_arrow2d(s=20);
-module anchor_arrow2d(s=15, color=[0.333,0.333,1], $tag="anchor-arrow") {
-    color(color) stroke([[0,0],[0,s]], width=s/10, endcap1="butt", endcap2="arrow2");
+module anchor_arrow2d(s=10, color=[0.333,0.333,1], $tag="anchor-arrow") {
+    color(color) stroke([[0,0],[0,s]], width=s/15, endcap1="butt", endcap2="arrow2");
 }
 
 
 
 // Module: expose_anchors()
 // Synopsis: Used to show a transparent object with solid color anchor arrows.
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: anchor_arrow2d(), show_anchors(), show_anchors(), frame_ref()
 // Usage:
 //   expose_anchors(opacity) {child1() show_anchors(); child2() show_anchors(); ...}
 // Description:
-//   Used in combination with show_anchors() to display an object in transparent gray with its anchors in solid color.
-//   Children appear transparent and any anchor arrows drawn appear in solid color.
+//   Used in combination with show_anchors() to display an object transparently, in gray by default,
+//   with its anchors in solid color.
+//   Children appear transparent and any anchor arrows drawn appear in solid color.  If you use
+//   {{recolor()}} before calling `expose_anchors()` then the children are given the specified
+//   color.
 // Arguments:
 //   opacity = The opacity of the children.  0.0 is invisible, 1.0 is opaque.  Default: 0.2
 // Example(FlatSpin,VPD=333):
-//   expose_anchors() cube(50, center=true) show_anchors();
+//   expose_anchors()
+//     cube(50, center=true) show_anchors();
+// Example(FlatSpin,VPD=333):  Changing the color of children, while anchor arrows stay their normal color.  
+//   recolor("green")
+//     expose_anchors()
+//       cube(50, center=true) show_anchors();
 module expose_anchors(opacity=0.2) {
-    show_only("anchor-arrow")
-        children();
+    recolor("default")
+      show_only("anchor-arrow")
+         children();
     hide("anchor-arrow")
-        color(is_undef($color) || $color=="default" ? [0,0,0] :
-              is_string($color) ? $color
-                                : point3d($color),
+        color(  is_undef($color) || $color[0]=="default" ? [0,0,0]
+               :is_string($color[0]) ? $color[0]
+               : point3d($color[0]),
               opacity)
             children();
 }
@@ -4580,7 +4101,7 @@ module expose_anchors(opacity=0.2) {
 // Module: show_transform_list()
 // Synopsis: Shows a list of transforms and how they connect.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: generic_airplane(), anchor_arrow(), show_anchors(), expose_anchors(), frame_ref()
 // Usage:
 //   show_transform_list(tlist, [s]);
@@ -4627,7 +4148,7 @@ module show_transform_list(tlist, s=5) {
 // Module: generic_airplane()
 // Synopsis: Shows a generic airplane shape, useful for viewing orientations.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: anchor_arrow(), show_anchors(), expose_anchors(), frame_ref()
 // Usage:
 //   generic_airplane([s]);
@@ -4664,7 +4185,7 @@ module generic_airplane(s=5) {
 // Module: frame_ref()
 // Synopsis: Shows axis orientation arrows.
 // SynTags: Geom
-// Topics: Attachments
+// Topics: Attachments, Debugging
 // See Also: anchor_arrow(), anchor_arrow2d(), show_anchors(), expose_anchors()
 // Usage:
 //   frame_ref(s, opacity);
@@ -4773,7 +4294,7 @@ EDGES_ALL = [[1,1,1,1], [1,1,1,1], [1,1,1,1]];
 /// See Also: EDGES_NONE, EDGES_ALL, edges()
 /// Description:
 ///   The vectors pointing to the center of each edge of a unit sized cube.
-///   Each item in an edge array will have a corresponding vector in this array.
+///   Each item in an edge array has a corresponding vector in this array.
 EDGE_OFFSETS = [
     [
         [ 0,-1,-1],
@@ -4807,7 +4328,7 @@ EDGE_OFFSETS = [
 function _is_edge_array(x) = is_list(x) && is_vector(x[0]) && len(x)==3 && len(x[0])==4;
 
 
-function _edge_set(v) =
+function _edge_set(v,name) =
     _is_edge_array(v)? v : [
     for (ax=[0:2]) [
         for (b=[-1,1], a=[-1,1]) let(
@@ -4820,12 +4341,13 @@ function _edge_set(v) =
                 v=="ALL"? true :    // Return all edges.
                 v=="NONE"? false :  // Return no edges.
                 let(valid_values = ["X", "Y", "Z", "ALL", "NONE"])
-                assert(
-                    in_list(v, valid_values),
-                    str("\n", v, " must be a vector, edge array, or one of ", valid_values, ".")
-                ) v
+                assert(false, str("\nEdge selector in \"",name,"\" parameter is invalid string \"",v,"\". Valid strings are ", valid_values, "."))
             ) :
+            assert(is_vector(v,3), str("\nEdge selector in \"",name,"\" parameter is ",v,". Edge selectors must be 3-vectors."))
+            assert([for (x=v) x==-1 || x==0 || x==1]==[true,true,true],
+                   str("\nEdge selector ",v," in \"",name,"\" parameter has invalid component.  Components must be -1, 0, or 1."))
             let(nonz = sum(v_abs(v)))
+            assert(nonz>0,str("\nInvalid edge selector [0,0,0] in \"",name,"\" parameter. \nDid you add two edge selectors instead of passing them as a list?"))
             nonz==2? (v==v2) :  // Edge: return matching edge.
             let(
                 matches = num_true([
@@ -4868,13 +4390,11 @@ function _normalize_edges(v) = [for (ax=v) [for (edge=ax) edge>0? 1 : 0]];
 /// See Also:  EDGES_NONE, EDGES_ALL
 ///
 function _edges(v, except=[]) =
-    v==[] ? EDGES_NONE :
-    (is_string(v) || is_vector(v) || _is_edge_array(v))? _edges([v], except=except) :
-    (is_string(except) || is_vector(except) || _is_edge_array(except))? _edges(v, except=[except]) :
-    except==[]? _normalize_edges(sum([for (x=v) _edge_set(x)])) :
-    _normalize_edges(
-        _normalize_edges(sum([for (x=v) _edge_set(x)])) -
-        sum([for (x=except) _edge_set(x)])
+    v==[] ? EDGES_NONE
+  : is_string(v) || is_vector(v) || _is_edge_array(v) ? _edges([v], except=except)
+  : is_string(except) || is_vector(except) || _is_edge_array(except)? _edges(v, except=[except])
+  : except==[]? _normalize_edges(sum([for (x=v) _edge_set(x,"edges")]))
+  : _normalize_edges( _normalize_edges(sum([for (x=v) _edge_set(x,"edges")])) - sum([for (x=except) _edge_set(x,"except")])
     );
 
 
@@ -4941,7 +4461,7 @@ CORNERS_ALL = [1,1,1,1,1,1,1,1];
 /// Topics: Corners
 /// Description:
 ///   The vectors pointing to each corner of a unit sized cube.
-///   Each item in a corner array will have a corresponding vector in this array.
+///   Each item in a corner array has a corresponding vector in this array.
 /// See Also: CORNERS_NONE, CORNERS_ALL, _corners()
 CORNER_OFFSETS = [
     [-1,-1,-1], [ 1,-1,-1], [-1, 1,-1], [ 1, 1,-1],
@@ -4972,7 +4492,7 @@ function _is_corner_array(x) = is_vector(x) && len(x)==8 && all([for (xx=x) xx==
 function _normalize_corners(v) = [for (x=v) x>0? 1 : 0];
 
 
-function _corner_set(v) =
+function _corner_set(v,name) =
     _is_corner_array(v)? v : [
     for (i=[0:7]) let(
         v2 = CORNER_OFFSETS[i]
@@ -4981,11 +4501,12 @@ function _corner_set(v) =
             v=="ALL"? true :    // Return all corners.
             v=="NONE"? false :  // Return no corners.
             let(valid_values = ["ALL", "NONE"])
-            assert(
-                in_list(v, valid_values),
-                str("\n", v, " must be a vector, corner array, or one of ", valid_values, ".")
-            ) v
+            assert(false, str("\nCorner selector in \"",name,"\" parameter is invalid string \"",v,"\". Valid strings are ", valid_values, "."))
         ) :
+        assert(is_vector(v,3), str("\nCorner selector in \"",name,"\" parameter is ",v,". Corner selectors must be 3-vectors."))
+        assert([for (x=v) x==-1 || x==0 || x==1]==[true,true,true],
+               str("\nCorner selector ",v," in \"",name,"\" parameter has invalid component.  Components must be -1, 0, or 1."))
+        assert(sum(v_abs(v))>0,str("\nInvalid corner selector [0,0,0] in \"",name,"\" parameter.\nDid you add two corner selectors instead of passing them as a list?"))
         all([for (i=[0:2]) !v[i] || (v[i]==v2[i])])
     )? 1 : 0
 ];
@@ -4999,17 +4520,17 @@ function _corner_set(v) =
 /// Description:
 ///   Takes a list of corner set descriptors, and returns a normalized corners array
 ///   that represents all those given corners.  If the `except` argument is given
-///   a list of corner set descriptors, then all those corners will be removed
+///   a list of corner set descriptors, then all those corners are removed
 ///   from the returned corners array.  If either argument has only a single corner
 ///   set descriptor, you do not have to pass it in a list.
 function _corners(v, except=[]) =
     v==[] ? CORNERS_NONE :
     (is_string(v) || is_vector(v) || _is_corner_array(v))? _corners([v], except=except) :
     (is_string(except) || is_vector(except) || _is_corner_array(except))? _corners(v, except=[except]) :
-    except==[]? _normalize_corners(sum([for (x=v) _corner_set(x)])) :
+    except==[]? _normalize_corners(sum([for (x=v) _corner_set(x,"corners")])) :
     let(
-        a = _normalize_corners(sum([for (x=v) _corner_set(x)])),
-        b = _normalize_corners(sum([for (x=except) _corner_set(x)]))
+        a = _normalize_corners(sum([for (x=v) _corner_set(x,"corners")])),
+        b = _normalize_corners(sum([for (x=except) _corner_set(x,"except")]))
     ) _normalize_corners(a - b);
 
 
@@ -5127,11 +4648,14 @@ function _force_anchor_2d(anchor) =
 // Compute spin angle based on a anchor direction and desired spin direction
 // anchor_dir assumed to be a unit vector; no assumption on spin_dir
 // Takes the component of the spin direction perpendicular to the anchor
-// direction and gives the spin angle that achieves it.  
-function _compute_spin(anchor_dir, spin_dir) =
+// direction and gives the spin angle that achieves it.
+// backup_dir is used instead of spin_dir if anchor_dir is parallel to spin_dir
+function _compute_spin(anchor_dir, spin_dir, backup_dir) =
    let(
         native_dir = rot(from=UP, to=anchor_dir, p=BACK),
-        spin_dir = spin_dir - (spin_dir*anchor_dir)*anchor_dir,  // component of spin_dir perpendicular to anchor_dir
+        spin_dir1 = spin_dir - (spin_dir*anchor_dir)*anchor_dir,     // component of spin_dir perpendicular to anchor_dir
+        spin_dir = !approx(spin_dir1,[0,0,0]) || is_undef(backup_dir) ? spin_dir1
+                 : backup_dir - (backup_dir*anchor_dir)*anchor_dir,  // component of backup_dir perpendicular to anchor_dir
         dummy = assert(!approx(spin_dir,[0,0,0]),"\nSpin direction is parallel to anchor."),
         angle = vector_angle(native_dir,spin_dir),
         sign = cross(native_dir,spin_dir)*anchor_dir<0 ? -1 : 1
@@ -5160,37 +4684,50 @@ function _canonical_edge(edge) =
 // Usage: in development releases only
 //   PARENT() { desc=parent(); CHILDREN; }
 // Description:
-//   Returns a description of the closest attachable ancestor in the geometry tree, along with the current transformation.  You can use this
-//   description to create new objects based on the described object or perform computations based on the described object.  You can also use it to
-//   restore the context of the parent object and transformation state using {{restore()}}.  Note that with OpenSCAD 2021.01 you need to use `let` for
-//   this function to work, and the definition of the variable is scoped to the children of the let module.
-//   (In development versions the use of let is no longer necessary.)  Note that if OpenSCAD displays any warnings
-//   related to transformation operations then the transformation that parent() returns is likely to be incorrect, even if OpenSCAD
-//   continues to run and produces a valid result.  
+//   Returns a description of the closest attachable ancestor in the geometry tree, along with the
+//   current transformation.  You can use this description to create new objects based on the
+//   described object or perform computations based on the described object.  You can also use it to
+//   restore the context of the parent object and transformation state using {{restore()}}.  Note
+//   that with OpenSCAD 2021.01 you need to use `let` for this function to work, and the definition
+//   of the variable is scoped to the children of the `let` module. (In development versions the use
+//   of `let` is no longer necessary.)  Note that if OpenSCAD displays any warnings related to
+//   transformation operations then the transformation that `parent()` returns is likely to be
+//   incorrect, even if OpenSCAD continues to run and produces a valid result.
+/// The fourth description field stores anchor, spin, orient, size, and inside-part state.
 function parent() =
     let(
-        geom = default($parent_geom, attach_geom([0,0,0]))
-    )                 
-    [$transform, geom];
+        geom = default($parent_geom, attach_geom(size=[0,0,0])),
+        state = is_undef($parent_geom) ? [CENTER,0,UP,[0,0,0],false]
+              : [$parent_anchor, $parent_spin, $parent_orient, $parent_size, $anchor_inside]
+    )
+    [$transform, geom, $parent_parts, state];
 
 
 
 // Function: parent_part()
 // Topics: Transforms, Attachments, Descriptions
-// See Also: restore(), parent()
+// See Also: restore(), parent(), attach_part(), define_part()
 // Synopsis: Returns a description (transformation state and attachment geometry) of a part defined by the parent
 // Usage:
-//   PARENT() let( desc = parent_part(name) ) CHILDREN;
+//   PARENT() let( desc = parent_part(name, [ind]) ) CHILDREN;
 // Usage: in development releases only
-//   PARENT() { desc=parent_part(name); CHILDREN; }
+//   PARENT() { desc=parent_part(name, [ind]); CHILDREN; }
 // Description:
-//   Returns a description of the parent part with the specified name.  You can use this
-//   description to create new objects based on the described object or perform computations based on the described object.  You can also use it to
-//   restore the context of the parent object and transformation state using {{restore()}}.  Note that with OpenSCAD 2021.01 you need to use `let` for
-//   this function to work, and the definition of the variable is scoped to the children of the let module.
-//   (In development versions the use of let is no longer necessary.)  Note that if OpenSCAD displays any warnings
-//   related to transformation operations then the transformation that parent_part() returns is likely to be incorrect, even if OpenSCAD
-//   continues to run and produces a valid result.
+//   Returns a description of the parent part with the specified name. You can use this description
+//   to create new objects based on the described object or perform computations based on the
+//   described object.  You can also use it to restore the context of the parent object and
+//   transformation state using {{restore()}}. With OpenSCAD 2021.01, you need to use `let` for this
+//   function to work, and the definition of the variable is scoped to the children of the `let`
+//   module. (In development versions the use of `let` is no longer necessary.)  Note that if
+//   OpenSCAD displays any warnings related to transformation operations then the transformation
+//   that `parent_part()` returns is likely to be incorrect, even if OpenSCAD continues to run and
+//   produces a valid result.  If the chosen part is a compound part then you select which component
+//   you want by giving the index, `ind`.
+//   The index wraps around in both directions, so it always selects some component.  
+//   The default index is zero; the index has no effect for simple parts
+// Arguments:
+//   name = name of part whose description is returned
+//   ind = index for use with compount parts.  Default: 0
 // Example(3D): This example defines an object with two parts and then uses `parent_part()` to create a {{prism_connector()}} between the two parts of the object.
 //   $fn=48;
 //   module twocyl(d, sep, h, ang=20) 
@@ -5215,13 +4752,12 @@ function parent() =
 //                     parent_part("right"), LEFT,
 //                     fillet=1);
 
-function parent_part(name) =
-    assert(!is_undef($parent_parts), "\nParent does not exist or does not have any parts.")
+function parent_part(name,ind=0) =
     let(
-        ind = search([name], $parent_parts, 1,0)[0]
+        part = _get_part(name, ind),
+        state = [$parent_anchor, $parent_spin, $parent_orient, _attach_geom_size(part[0]), part[1]]
     )
-    assert(ind!=[], str("\nParent does not have a part named \"",name,"\"."))    
-    [$transform * $parent_parts[ind][3], $parent_parts[ind][1]];
+    [$transform * part[2], part[0], [], state];
 
 
 // Module: restore()
@@ -5231,8 +4767,14 @@ function parent_part(name) =
 // Usage:
 //   restore([desc]) CHILDREN;
 // Description:
-//   Restores the transformation and parent geometry contained in the specified description that you obtained with {{parent()}}.  
-//   If you don't give a description then restores the global world coordinate system with a zero size cuboid object as the parent.
+//   Restores the transformation and parent geometry contained in the specified description that you
+//   obtained with {{parent()}}. If you don't give a description then restores the global world
+//   coordinate system with a zero size cuboid object as the parent.
+//   .
+//   Be careful not to use restore() as a descendent of code that duplicates its children such as
+//   {{attach()}} or {{align()}} with anchor or alignment lists, or any of the distributors such as
+//   {{move_copies()}}. This results in the entire restored geometry being duplicated multiple times
+//   onto itself, which looks identical, but makes your model less efficient.
 // Arguments:
 //   desc = saved description to restore.  Default: restore to world coordinates
 // Example(3D):  The pink cube is a child of the green cube, but {{restore()}} restores the state to the yellow parent cube, so the pink cube attaches to the yellow cube
@@ -5244,18 +4786,20 @@ function parent_part(name) =
 
 module restore(desc)
 {
-   req_children($children);
-   if (is_undef(desc)){
-     T = matrix_inverse($transform);
-     $parent_geom = attach_geom([0,0,0]);
-     multmatrix(T) children();
-   }
-   else{
-     check=assert(is_description(desc), "\nInvalid description.");
-     T = linear_solve($transform, desc[0]);
-     $parent_geom = desc[1];
-     multmatrix(T) children();
-   }
+    req_children($children);
+    desc = is_undef(desc)
+         ? [IDENT, attach_geom(size=[0,0,0]), undef, [CENTER,0,UP,[0,0,0],false]]
+         : desc;
+    check=assert(is_description(desc), "\nInvalid description.");
+    T = linear_solve($transform, desc[0]);
+    $parent_geom = desc[1];
+    $parent_parts = desc[2];
+    $parent_anchor = desc[3][0];
+    $parent_spin = desc[3][1];
+    $parent_orient = desc[3][2];
+    $parent_size = desc[3][3];
+    $anchor_inside = desc[3][4];
+    multmatrix(T) children();
 }
 
 // Function: desc_point()
@@ -5263,14 +4807,16 @@ module restore(desc)
 // Topics: Descriptions, Attachments
 // See Also: parent(), desc_dist()
 // Usage:
-//   point = desc_point(desc,[p],[anchor]);
+//   point = desc_point(desc, [p]);
+//   point = desc_point(desc, anchor=);
 // Description:
-//   Computes the coordinates of the specified point or anchor point in the given description relative to the current transformation state.
+//   Computes the coordinates of the specified point or anchor point in the given description
+//   relative to the current transformation state.
 // Arguments:
 //   desc = Description to use to get the point
 //   p = Point or point list to transform.  Default: CENTER (if anchor not given)
 //   ---
-//   anchor = Anchor point (only one) that you want to extract.  Default: CENTER
+//   anchor = Anchor point (only one) that you want to extract.
 // Example(3D): In this example we translate away from the parent object and then compute points on that object.  Note that with OpenSCAD 2021.01 you must use union() or alternatively place the pt1 and pt2 assignments in a let() statement.  This is not necessary in development versions.  
 //  cuboid(10) let(desc=parent())
 //    right(12) up(27)
@@ -5284,20 +4830,20 @@ module restore(desc)
 //    attach(FWD,BOT) cuboid([3,3,7])
 //    attach(TOP+BACK+RIGHT, BOT)
 //    stroke([[0,0,0], desc_point(desc,anchor=TOP+FWD+RIGHT)],width=.5,color="red");
-function desc_point(desc, p, anchor) =
+function desc_point(desc, p, _named, anchor) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     is_undef(desc) ?
        assert(is_undef(anchor), "\nCannot give 'anchor' withot 'desc'.")
        let(
             T = matrix_inverse($transform)
        )
-       apply(T, default(p,UP))
+       apply(T, default(p,CENTER))
   : assert(is_description(desc), "\nInvalid description.")
     assert(num_defined([anchor,p])<2, "\nCannot give both anchor and p")
     let (
          T = linear_solve($transform, desc[0]),
-         p = is_def(p) ? p
-           :  let(anch = _find_anchor(anchor, desc[1]))
-              anch[1]
+         p = is_def(anchor) ? _find_anchor(anchor, desc[1])[1]
+           : default(p,CENTER)
     )
     apply(T, p);
 
@@ -5307,12 +4853,14 @@ function desc_point(desc, p, anchor) =
 // Topics: Descriptions, Attachment
 // See Also: parent(), desc_point()
 // Usage:
-//   dir = desc_anchor(desc,[dir], [anchor]);
+//   dir = desc_dir([desc], [dir]);
+//   dir = desc_dir(desc, anchor=);
 // Description:
-//   Computes the direction in the current context of a direction in the context of the description.  You can specify
-//   the direction by giving a direction vector, or you can give an anchor that is interpreted from the description.
-//   If you don't give a description then the direction is computed relative to global world coordinates; in this case you
-//   cannot give an anchor as the direction.  
+//   Computes the direction in the current context of a direction in the context of the description.
+//   You can specify the direction by giving a direction vector, or you can give an anchor that is
+//   interpreted from the description.
+//   If you don't give a description then the direction is computed relative to global world
+//   coordinates; in this case you cannot give an anchor as the direction.
 // Arguments:
 //   desc = Description to use.  Default: use the global world coordinate system
 //   dir = Direction or list of directions to use.  Default: UP (if anchor is not given)
@@ -5326,7 +4874,8 @@ function desc_point(desc, p, anchor) =
 //   prismoid(20,10,h=15) let(pris=parent())
 //      attach(RIGHT,BOT) cuboid([4,4,15])
 //      position(TOP) cyl(d=2,h=15,orient=desc_dir(pris,anchor=FWD),anchor=LEFT);
-function desc_dir(desc, dir, anchor) =
+function desc_dir(desc, dir, _named, anchor) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     is_undef(desc) ?
        assert(is_undef(anchor), "\nCannot give 'anchor' without 'desc'.")
        let(
@@ -5338,15 +4887,21 @@ function desc_dir(desc, dir, anchor) =
     assert(num_defined([dir,anchor])<2, "\nCannot give both dir and anchor.")
     let(
          T = linear_solve($transform, desc[0]),
-         dir = is_def(dir) ? dir
-             : let(
-                   anch = _find_anchor(anchor, desc[1])
-               )
-               anch[2]
+         dir = is_def(anchor) ? _find_anchor(anchor, desc[1])[2]
+             : default(dir,UP)
     )
     move(-apply(T,CENTER),apply(T, dir));
 
-function desc_attach(desc, anchor=UP, p, reverse=false) =
+/// Function: desc_attach()
+/// Synopsis: Converts point data between an anchor frame and the current coordinates.
+/// Topics: Descriptions, Attachments
+/// Description:
+///   Converts point data from the coordinate frame of a description's specified anchor into the
+///   current coordinate system. The frame is determined by the anchor's position, direction, and
+///   spin. With `reverse=true`, converts from the current coordinate system into the anchor frame
+///   instead. The default anchor is UP. Intended for 3D rotation and translation; the frame
+///   construction does not preserve scaling or shear.
+function _desc_attach(desc, anchor=UP, p, reverse=false) =
     assert(is_description(desc), "\nInvalid description.")
     let(
          T = linear_solve($transform, desc[0]),
@@ -5368,8 +4923,8 @@ function desc_attach(desc, anchor=UP, p, reverse=false) =
 //   dist = desc_dist(desc1,anchor1,desc2,anchor2);
 //   dest = desc_dist(desc1=, desc2=, [anchor1=], [anchor2=]);
 // Description:
-//   Computes the distance between two points specified using attachable descriptions and optional anchor
-//   points.  If you omit the anchor point(s) then the computation uses the CENTER anchor.
+//   Computes the distance between two points specified using attachable descriptions and optional
+//   anchor points.  If you omit the anchor point(s) then the computation uses the CENTER anchor.
 // Arguments:
 //   desc1 = First description
 //   anchor1 = Anchor for first description
@@ -5416,8 +4971,8 @@ function desc_dist(desc1,anchor1=CENTER, desc2, anchor2=CENTER)=
 
 function transform_desc(T,desc) =
     assert(is_description(desc), "\nInvalid description.")
-    is_consistent(T, ident(4)) ? [for(t=T) [t*desc[0], desc[1]]]
-  : is_matrix(T,4,4) ? [T*desc[0], desc[1]]
+    is_consistent(T, ident(4)) ? [for(t=T) list_set(desc,0,t*desc[0])]
+  : is_matrix(T,4,4) ? list_set(desc,0,T*desc[0])
   : assert(false,"\nT must be a 4×4 matrix or list of 4×4 matrices.");
 
 
@@ -5433,29 +4988,31 @@ function transform_desc(T,desc) =
 //   This is equivalent to running `multmatrix()` over all the transformations for the children.
 //   This function provides a method for working with descriptions of the whole set of copies by
 //   making all of their descriptions available to the children.  This functionality is useful
-//   primarily when the transformation consists only of translations and rotations and hence
-//   does not change the size or shape of the children.  If you change the shape of the objects, care
-//   is required to ensure that the descriptions match correctly. 
+//   primarily when the transformation consists only of translations and rotations and hence does
+//   not change the size or shape of the children.  If you change the shape of the objects, care is
+//   required to ensure that the descriptions match correctly.
 //   .
-//   In a child object you obtain its description using {{parent()}} as usual.  Once you have
-//   that description you can also access descriptions of the other objects, assuming they have
-//   identical geometry.  (The geometry can vary if you make your object conditional on `$idx` for example.)
+//   In a child object you obtain its description using {{parent()}} as usual.  Once you have that
+//   description you can also access descriptions of the other objects, assuming they have identical
+//   geometry.  (The geometry can vary if you make your object conditional on `$idx` for example.)
 //   To get the next object use `$next()` and to get the previous one use `$prev()`.  You can also
 //   get an arbitrary object description by index using `$desc(i)`.  You can use these descriptions
 //   with {{prism_connector()}} to create prisms between the corresponding objects.
 //   .
-//   Note that in OpenSCAD version 2021.01 you cannot directly call `$next` or the other `$` functions.
-//   You have to write `let(next=$next)` and then you can use the `next()` function.  Similar steps
-//   are necessary for the other functions.  In development versions you can directly invoke `$next()`
-//   and the other functions.  
+//   In OpenSCAD version 2021.01 you cannot directly call `$next` or the other `$` functions. You
+//   have to write `let(next=$next)` and then you can use the `next()` function.  Similar steps are
+//   necessary for the other functions.  In development versions you can directly invoke `$next()`
+//   and the other functions.
 //   .
-//   The descriptions are made available through function literals provided in the `$` variables.  The
-//   available functions are
+//   The descriptions are made available through function literals provided in the `$` variables.
+//   The available functions are
 //   * $next([di], [desc]): Returns the description of the next object, or if `di` is given, the object `di` steps forward.  The indexing wraps around.
 //   * $prev([di], [desc]): Returns the description of the previous object, or if `di` is given, the object `di` steps before.  The indexing wraps around.
-//   * $desc(i, [desc]): Returns a description of the object with index `i`.  Indexing does **not** wrap around.  
-//   All of these functions have an optional `desc` parameter, which is the description that will be transformed to produce the next, previous, or indexed
-//   description.  By default `desc` is set to {{parent()}}, but you may wish to use a different description if you have objects that vary.
+//   * $desc(i, [desc]): Returns a description of the object with index `i`.  Indexing does **not** wrap around.
+//   .  
+//   All of these functions have an optional `desc` parameter, which is the description that gets
+//   transformed to produce the next, previous, or indexed description. By default `desc` is set to
+//   {{parent()}}, but you may wish to use a different description if you have objects that vary.
 //   .
 //   See the last examples in {{prism_connector()}} for examples using this module.  
 // Arguments:
@@ -5470,21 +5027,24 @@ function transform_desc(T,desc) =
 
 module desc_copies(transforms)
 {
-  $count=len(transforms);
-  for(i=idx(transforms))
-     let(
-          $idx=i,
-          $is_last = i==len(transforms)-1,
-          $desc = function(i,desc) transform_desc(transforms[i]*matrix_inverse(transforms[i]),default(desc,parent())),
-          $next = function(di=1,desc) transform_desc(select(transforms,i+di)*matrix_inverse(transforms[i]), default(desc,parent())),
-          $prev = function(di=1,desc) transform_desc(select(transforms,i-di)*matrix_inverse(transforms[i]), default(desc,parent()))
-     )
-     multmatrix(transforms[i])children();
-}       
+    req_children($children);
+    $count=len(transforms);
+    /// Capture the distributor frame before applying any copy transform.
+    let(base=$transform, base_inv=matrix_inverse($transform))
+    for(i=idx(transforms))
+        let(
+            $idx=i,
+            $is_last = i==len(transforms)-1,
+            from_inv = matrix_inverse(transforms[i])*base_inv,
+            $desc = function(i,desc) transform_desc(base*transforms[i]*from_inv, default(desc,parent())),
+            $next = function(di=1,desc) transform_desc(base*select(transforms,i+di)*from_inv, default(desc,parent())),
+            $prev = function(di=1,desc) transform_desc(base*select(transforms,i-di)*from_inv, default(desc,parent()))
+        )
+        multmatrix(transforms[i]) children();
+}
 
-           
 // Function: is_description()
-// Synopsis: Check if its argument is a descriptioni
+// Synopsis: Check if its argument is a description
 // Topics: Descriptions
 // Usage:
 //   bool = is_description(desc);
@@ -5493,7 +5053,13 @@ module desc_copies(transforms)
 // Arguments:
 //   desc = argument to check
 function is_description(desc) =
-  is_list(desc) && len(desc)==2 && is_matrix(desc[0],4,4) && is_list(desc[1]) && is_string(desc[1][0]);
+  is_list(desc) && len(desc)==4 && is_matrix(desc[0],4,4) && _is_geometry(desc[1])
+  && (is_undef(desc[2]) || is_list(desc[2]))
+  && is_list(desc[3]) && len(desc[3])==5
+  && (is_vector(desc[3][0]) || is_string(desc[3][0]))
+  && is_finite(desc[3][1]) && is_vector(desc[3][2],3)
+  && is_vector(desc[3][3]) && in_list(len(desc[3][3]),[2,3])
+  && is_bool(desc[3][4]);
 
 
 

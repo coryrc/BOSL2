@@ -6,9 +6,14 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Math
-// FileSummary: Linear Algebra: solve linear systems, construct and modify matrices.
+// FileTitle: Linear Algebra
+// FileSummary: Solve linear systems; construct, factor, and invert matrices.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_LINALG = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: linalg.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 // Section: Matrices
 //   The matrix, a rectangular array of numbers which represents a linear transformation,
@@ -30,27 +35,64 @@
 
 // Section: Matrix testing and display
 
+function _im_shape(list) =
+  [for(;is_list(list) && len(list)>0;list=list[0]) len(list)];
+
+function _im_check_shape(list,shape) =
+  [for(i=0;
+       is_list(list) && len(list)>0;
+       list=list[0],i=i+1)
+    if(!is_undef(shape[i]) && len(list)!=shape[i]) 1];
+
+function _is_matrix(list,rank) =
+    rank==0 && is_num(list) ? true
+  : !is_list(list) ? false
+  : _is_matrix(list[0], rank-1) && is_consistent(list);
+
+
 // Function: is_matrix()
-// Synopsis: Check if input is a numeric matrix, optionally of specified size
+// Synopsis: Check if input is a numeric matrix or tensor, optionally of specified size
 // Topics: Matrices
 // See Also: is_matrix_symmetric(), is_rotation()
 // Usage:
 //   test = is_matrix(A, [m], [n], [square])
+//   test = is_matrix(A, [rank=], [shape=], [equal=])
 // Description:
 //   Returns true if A is a numeric matrix of height m and width n with finite entries.  If m or n
-//   are omitted or set to undef then true is returned for any positive dimension.
+//   are omitted or set to undef then returns true for any positive dimension.
+//   Alternatively, checks if A is a numerical rectangular array with `rank` levels of nesting
+//   (a tensor of the specified rank).  The `shape` parameter specifies required dimensions at each
+//   level, and may contain `undef` to leave a particular level unconstrained.  If you give `shape`
+//   then the rank is determined from its length and you cannot give `rank`.
+//   .
+//   You cannot mix `m`, `n` and `square` with `rank`, `shape`, and `equal`.  
 // Arguments:
 //   A = The matrix to test.
 //   m = If given, requires the matrix to have this height.
-//   n = Is given, requires the matrix to have this width.
+//   n = If given, requires the matrix to have this width.
 //   square = If true, matrix must have height equal to width. Default: false
-function is_matrix(A,m,n,square=false) =
-   is_list(A)
-   && (( is_undef(m) && len(A) ) || len(A)==m)
-   && (!square || len(A) == len(A[0]))
-   && is_vector(A[0],n)
-   && is_consistent(A);
+//   ---
+//   rank = Specify rank (nesting level) of A, a positive integer.  Default: 2
+//   shape = Nonempty list specifying required dimensions of A that may contain undef entries
+//   equal = If true, all dimensions of A must be equal.  Default: false
+function is_matrix(A,m,n,square,_named, rank,shape,equal)=
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+    let(
+        matrix=!is_undef(m) || !is_undef(n) || !is_undef(square),
+        tensor=!is_undef(rank) || !is_undef(shape) || !is_undef(equal)
+    )
+    assert(!(matrix && tensor),"Cannot mix m, n, and square with rank, shape and equal")    
+    let(shape = matrix? [m,n] : assert(is_undef(shape) || (is_list(shape) && len(shape)>0), "shape must be a nonempty list")shape,
+        rank = is_def(shape) ? assert(is_undef(rank),"Cannot give rank and shape") len(shape)
+             : is_def(rank) ? assert(rank>0,"Must give positive rank") rank
+             : 2
+    )
+    is_def(shape) && _im_check_shape(A,shape)!=[] ? false
+  : (equal || square)
+      && ( !is_list(A) || len(A)==0 || (let(Ashape=_im_shape(A)) max(Ashape)!=min(Ashape))) ? false      
+  : _is_matrix(A,rank);
 
+   
 
 // Function: is_matrix_symmetric()
 // Synopsis: Checks if matrix is symmetric
@@ -84,18 +126,13 @@ function is_matrix_symmetric(A,eps=1e-12) =
 //   dim = if set, specify dimension in which the transform operates (2 or 3)
 //   centered = if true then require rotation to be around the origin.  Default: false
 function is_rotation(A,dim,centered=false) =
-    let(n=len(A))
     is_matrix(A,square=true)
-    && ( n==3 || n==4 && (is_undef(dim) || dim==n-1))
-    &&
-    (
-      let(
-          rotpart =  [for(i=[0:n-2]) [for(j=[0:n-2]) A[j][i]]]
-      )
-      approx(determinant(rotpart),1)
-    )
-    && 
-    (!centered || [for(row=[0:n-2]) if (!approx(A[row][n-1],0)) row]==[]);
+    && (let(n=len(A))
+        (n==3 || n==4) && (is_undef(dim) || dim==n-1)
+        && approx(A[n-1], [for(i=[0:1:n-2]) 0, 1])
+        && (let(R=submatrix(A,[0:n-2],[0:n-2]))
+            approx(transpose(R)*R,ident(n-1)) && approx(determinant(R),1))
+        && (!centered || [for(i=[0:n-2]) if(!approx(A[i][n-1],0)) i]==[]));
   
 
 // Function&Module: echo_matrix()
@@ -122,9 +159,9 @@ function is_rotation(A,dim,centered=false) =
 //    eps = numbers smaller than this display as zero.  Default: 1e-9
 function echo_matrix(M,description,sig=4,sep=1,eps=1e-9) =
   let(
-      horiz_line = chr(8213),
+      horiz_line = 8213,
       matstr = _format_matrix(M,sig=sig,sep=sep,eps=eps),
-      separator = str_join(repeat(horiz_line,10)),
+      separator = chr(repeat(horiz_line,10)),
       dummy=echo(str(separator,is_def(description) ? str("  ",description) : ""))
             [for(row=matstr) echo(row)]
   )
@@ -260,8 +297,11 @@ function diagonal_matrix(diag, offdiag=0) =
 // Description:
 //    Returns the transpose of the given input matrix.  The input can be a matrix with arbitrary entries or
 //    a numerical vector.  If you give a vector then transpose returns it unchanged.  
-//    When reverse=true, the transpose is done across to the secondary diagonal.  (See example below.)
+//    When reverse=true, the transpose is done across the secondary diagonal.  (See example below.)
 //    By default, reverse=false.
+// Arguments:
+//    M = matrix to transpose
+//    reverse = if true reflect across secondary diagonal.  Default: false
 // Example:
 //   M = [
 //       [1, 2, 3],
@@ -329,6 +369,49 @@ function transpose(M, reverse=false) =
     :  assert( is_vector(M), "Input to transpose must be a vector or list of lists.")
            M;
 
+// Function: swap_columns()
+// Synopsis: Swap two columns of a matrix
+// Topics: Linear Algebra, Matrices
+// See Also: submatrix(), block_matrix(), hstack(), flatten()
+// Usage:
+//    M = swap_columns(M, i, j);
+// Description:
+//    Returns a matrix where columns i and j are swapped.  The input must be a list of lists where each row has the same length.  
+// Arguments:
+//    M = Matrix whose columns to swap.
+//    i = First column index.
+//    j = Second column index.
+// Example:
+//    M = [
+//          [1, 2, 3, 0, 1], 
+//          [4, 5, 6, 0, 1], 
+//          [7, 8, 9, 0, 1]
+//    ];
+//    S = swap_columns(M,1,3);
+//    // Returns
+//    // [  
+//    //   [1, 0, 3, 2, 1], 
+//    //   [4, 0, 6, 5, 1], 
+//    //   [7, 0, 9, 8, 1]
+//    // ]
+
+function swap_columns(M,i,j) =
+  assert( is_list(M) && len(M)>0, "Input to swap_columns must be a nonempty list")
+  assert( is_list(M[0]), "Input to swap_columns must be a list of lists")
+  let(
+      m=len(M),
+      n=len(M[0])
+  )  
+  assert( [for(row=M) if (!is_list(row) || len(row)!=n) 1]==[], "Input to swap_columns has inconsistent row lengths.")
+  [for(p=[0:m-1])
+      [for(q=[0:n-1])
+            q==i ? M[p][j]
+          : q==j ? M[p][i]
+          : M[p][q]
+      ]
+  ];
+
+
 
 // Function: outer_product()
 // Synopsis: Compute the outer product of two vectors. 
@@ -382,7 +465,7 @@ function submatrix_set(M,A,m=0,n=0) =
 //   A = hstack(M1, M2, M3)
 //   A = hstack([M1, M2, M3, ...])
 // Description:
-//   Constructs a matrix by horizontally "stacking" together compatible matrices or vectors.  Vectors are treated as columsn in the stack.
+//   Constructs a matrix by horizontally "stacking" together compatible matrices or vectors.  Vectors are treated as columns in the stack.
 //   This command is the inverse of `column`.  Note: strings given in vectors are broken apart into lists of characters.  Strings given
 //   in matrices are preserved as strings.  If you need to combine vectors of strings use {{list_to_matrix()}} as shown below to convert the
 //   vector into a column matrix.  Also note that vertical stacking can be done directly with concat.  
@@ -481,26 +564,50 @@ function block_matrix(M) =
 // Topics: Matrices, Linear Algebra
 // See Also: linear_solve3(), matrix_inverse(), rot_inverse(), back_substitute(), cholesky()
 // Usage:
-//   solv = linear_solve(A,b,[pivot])
+//   solv = linear_solve(A,b,[pivot],[method]);
 // Description:
-//   Solves the linear system Ax=b.  If `A` is square and non-singular the unique solution is returned.  If `A` is overdetermined
+//   Solves the linear system Ax=b.  By default, uses the QR factorization, which is the slowest but most flexible
+//   solution method.  If `A` is square and non-singular the unique solution is returned.  If `A` is overdetermined
 //   the least squares solution is returned. If `A` is underdetermined, the minimal norm solution is returned.
 //   If `A` is rank deficient or singular then linear_solve returns `[]`.  If `b` is a matrix that is compatible with `A`
 //   then the problem is solved for the matrix valued right hand side and a matrix is returned.  Note that if you 
 //   want to solve Ax=b1 and Ax=b2 that you need to form the matrix `transpose([b1,b2])` for the right hand side and then
-//   transpose the returned value.  The solution is computed using QR factorization.  If `pivot` is set to true (the default) then
+//   transpose the returned value.  If `pivot` is set to true (the default) then
 //   pivoting is used in the QR factorization, which is slower but expected to be more accurate.
+//   .
+//   If `A` is a square matrix you can select `method="lu"` to use LU decomposition, which may be slightly faster than QR on small problems.
+//   .
+//   If `A` is symmetric and positive definite then `method="cholesky"` is faster than LU decomposition.
+//   (About 5x faster than LU decomposition on large problems.)
 // Arguments:
 //   A = Matrix describing the linear system, which need not be square
 //   b = right hand side for linear system, which can be a matrix to solve several cases simultaneously.  Must be consistent with A.
 //   pivot = if true use pivoting when computing the QR factorization.  Default: true
-function linear_solve(A,b,pivot=true) =
+//   method = Set to "qr", "lu" or "cholesky" to choose the solution method.  Default: "qr"
+function linear_solve(A,b,pivot=true,method="qr") =
     assert(is_matrix(A), "Input should be a matrix.")
+    assert(in_list(method,["qr","cholesky","lu"]))
     let(
         m = len(A),
         n = len(A[0])
     )
     assert(is_vector(b,m) || is_matrix(b,m),"Invalid right hand side or incompatible with the matrix")
+    method=="cholesky" ? let(
+                             U=cholesky(A,transpose=true)
+                         )
+                         is_undef(U) ? []
+                       :
+                         back_substitute(U,back_substitute(U,b,transpose=true))
+  : method=="lu" ? let(
+                        LUP = lu_factor(A)
+                   )
+                   is_undef(LUP) ? []
+                 :
+                   back_substitute(LUP[1],
+                                   back_substitute(LUP[0],
+                                                   select(b,LUP[2]),transpose=true)
+                   )
+  :
     let (
         qr = m<n? qr_factor(transpose(A),pivot) : qr_factor(A,pivot),
         maxdim = max(n,m),
@@ -549,7 +656,7 @@ function linear_solve3(A,b) =
 // Usage:
 //    mat = matrix_inverse(A)
 // Description:
-//    Compute the matrix inverse of the square matrix `A`.  If `A` is singular, returns `undef`.
+//    Compute the matrix inverse of the square matrix `A`.  If `A` is singular, returns `[]`.
 //    Note that if you just want to solve a linear system of equations you should NOT use this function.
 //    Instead use {{linear_solve()}}, or use {{qr_factor()}}.  The computation
 //    will be faster and more accurate.  
@@ -575,7 +682,7 @@ function rot_inverse(T) =
         rotpart =  [for(i=[0:n-2]) [for(j=[0:n-2]) T[j][i]]],
         transpart = [for(row=[0:n-2]) T[row][n-1]]
     )
-    assert(approx(determinant(T),1),"Matrix is not a rotation")
+    assert(is_rotation(T),"Matrix is not a rotation")
     concat(hstack(rotpart, -rotpart*transpart),[[for(i=[2:n]) 0, 1]]);
 
 
@@ -586,10 +693,13 @@ function rot_inverse(T) =
 // Topics: Matrices, Linear Algebra
 // See Also: linear_solve(), linear_solve3(), matrix_inverse(), rot_inverse(), back_substitute(), cholesky()
 // Usage:
-//   x = null_space(A)
+//   x = null_space(A, [eps]);
 // Description:
 //   Returns an orthonormal basis for the null space of `A`, namely the vectors {x} such that Ax=0.
-//   If the null space is just the origin then returns an empty list. 
+//   If the null space is just the origin then returns an empty list.
+// Arguments:
+//   A = Matrix whose null space to compute.
+//   eps = Absolute tolerance for identifying zero rows of the pivoted QR factor. Default: 1e-12
 function null_space(A,eps=1e-12) =
     assert(is_matrix(A))
     let(
@@ -610,7 +720,7 @@ function null_space(A,eps=1e-12) =
 //   Calculates the QR factorization of the input matrix A and returns it as the list [Q,R,P].  This factorization can be
 //   used to solve linear systems of equations.  The factorization is `A = Q*R*transpose(P)`.  If pivot is false (the default)
 //   then P is the identity matrix and A = Q*R.  If pivot is true then column pivoting results in an R matrix where the diagonal
-//   is non-decreasing.  The use of pivoting is supposed to increase accuracy for poorly conditioned problems, and is necessary
+//   has non-increasing magnitudes.  The use of pivoting is supposed to increase accuracy for poorly conditioned problems, and is necessary
 //   for rank estimation or computation of the null space, but it may be slower.  
 function qr_factor(A, pivot=false) =
     assert(is_matrix(A), "Input must be a matrix." )
@@ -619,29 +729,63 @@ function qr_factor(A, pivot=false) =
         n = len(A[0])
     )
     let(
-        qr = _qr_factor(A, Q=ident(m),P=ident(n), pivot=pivot, col=0, m = m, n = n),
-        Rzero = let( R = qr[1]) [
+        qr = _qr_factor(transpose(A), Q=ident(m),p=count(n), pivot=pivot, col=0, m = m, n = n),
+        Rzero = let( R = transpose(qr[1])) [
             for(i=[0:m-1]) [
                 let( ri = R[i] )
                 for(j=[0:n-1]) i>j ? 0 : ri[j]
             ]
         ]
-    ) [qr[0], Rzero, qr[2]];
+    ) [transpose(qr[0]), Rzero, _makeP(qr[2])];
 
-function _qr_factor(A,Q,P, pivot, col, m, n) =
-    col >= min(m-1,n) ? [Q,A,P] :
+
+
+// make permutation matrix, multiply on the right to permute columns
+function _makeP(p) =
+  [
+   for(i=[0:len(p)-1])
+     [for(j=[0:len(p)-1])
+        p[j]==i ? 1 : 0]];
+
+
+
+function _qr_factor(A, Q, p, pivot, col, m, n) =
+    col >= min(m, n) ? [Q, A, p] :
     let(
-        swap = !pivot ? 1
-             : _swap_matrix(n,col,col+max_index([for(i=[col:n-1]) sqr([for(j=[col:m-1]) A[j][i]])])),
-        A = pivot ? A*swap : A,
-        x = [for(i=[col:1:m-1]) A[i][col]],
-        alpha = (x[0]<=0 ? 1 : -1) * norm(x),
-        u = x - concat([alpha],repeat(0,m-1)),
-        v = alpha==0 ? u : u / norm(u),
-        Qc = ident(len(x)) - 2*outer_product(v,v),
-        Qf = [for(i=[0:m-1]) [for(j=[0:m-1]) i<col || j<col ? (i==j ? 1 : 0) : Qc[i-col][j-col]]]
+        swapind = !pivot ? undef
+                : col+max_index([for(i=[col:n-1]) norm(slice(A[i],col,m-1))]),
+        A = pivot ? list_swap(A,col,swapind) : A,
+        p = pivot ? list_swap(p,col,swapind) : p
     )
-    _qr_factor(Qf*A, Q*Qf, P*swap, pivot, col+1, m, n);
+    col==m-1 ? [Q,A,p] :
+    let(
+        x = slice(A[col],col,m-1),
+        alpha = (x[0] <= 0 ? 1 : -1) * norm(x),
+        u = x - concat([alpha], repeat(0, len(x)-1)),
+        nrm = norm(u),
+        v = nrm == 0 ? u : u/nrm, 
+
+        // Apply H to submatrix of A: Hsub*Asub = Asub - 2*v*(v^T*Asub)
+        Asub = submatrix(A,[col:n-1],[col:m-1]),
+        vtA = Asub*v,
+        Asub_new = Asub - 2*outer_product(vtA,v),
+        // Write updated submatrix back into A
+        Anew = [for(j=[0:n-1])
+                  j < col ? A[j]
+                        : [
+                            for(i=[0:1:col-1]) A[j][i],
+                            each Asub_new[j-col]
+                            ]
+                  ],
+        // Accumulate Q: Q = Q*H = Q - 2*(Q*v)*v^T  (only columns col: matter)
+        Qvsub = v * slice(Q,col,-1),
+        Qnew =  [for(j=[0:m-1])
+                   j < col ? Q[j]
+                           : Q[j] - 2*Qvsub*v[j-col]]
+    )
+    _qr_factor(Anew, Qnew, p, pivot, col+1, m, n);
+
+
 
 // Produces an n x n matrix that swaps column i and j (when multiplied on the right)
 function _swap_matrix(n,i,j) =
@@ -652,7 +796,64 @@ function _swap_matrix(n,i,j) =
    : x==y ? 1 : 0]];
 
 
+// Function: lu_factor()
+// Synopsis: Compute LU factorization of a matrix with pivoting.
+// Topics: Matrices, Linear Algebra
+// See Also: linear_solve(), linear_solve3(), matrix_inverse(), rot_inverse(), back_substitute(), cholesky()
+// Usage:
+//   lt_u_p = lu_factor(A);
+// Description:
+//   Calculates the LU factorization of the input matrix A with pivoting [LT,U,p].  This factorization can be
+//   used to solve linear systems of equations and is equivalent to Gaussian elimination.
+//   The factorization is `select(A,p) = transpose(LT) * U`. The permutation `p` is an index list, not a matrix.
+//   The LU decomposition only works on square,  nonsingular matrices.  If `A` is singular then returns undef.  
+                        
+function lu_factor(A) =
+   assert(is_matrix(A,square=true), "Input must be a square matrix." )
+   let(n=len(A))
+   _lu_factor([], A, count(n), 0);
 
+
+function _lu_factor(L,U,perm,k)=
+   let(
+       n = len(U)
+   )
+   k==n-1? (abs(U[k][k]) < _EPSILON ? undef : [[each L,[each repeat(0,n-1),1]],U,perm])
+ :
+   let(
+       p = k + max_index([for(i=[k:n-1]) abs(U[i][k])]),
+       U = _swap_entries(U,p,k),
+       L = p==k || k==0 ? L : L * _swap_matrix(n,p,k),
+       perm = _swap_entries(perm,p,k)
+   )
+   abs(U[k][k]) < _EPSILON ? undef
+ :
+  let(
+      Lnew = [ each L,
+               [each repeat(0,k),
+                1,
+                for(i=[k+1:n-1]) U[i][k] / U[k][k]
+               ]
+             ],
+      Unew = [for(i=[0:n-1])
+               i<=k ? U[i]
+                    : [for (j=[0:n-1])
+                             j<=k ? 0
+                                  : U[i][j] - Lnew[k][i] * U[k][j]
+                      ]
+             ]
+   )
+   _lu_factor(Lnew,Unew,perm,k+1);
+
+
+function _swap_entries(v,i,j) =
+  i==j ? v : 
+  [for(k=[0:len(v)-1]) k==i ? v[j]
+                  : k==j ? v[i]
+                  : v[k]
+  ];
+
+                        
 // Function: back_substitute()
 // Synopsis: Solve an upper triangular system, Rx=b.  
 // Topics: Matrices, Linear Algebra
@@ -692,35 +893,38 @@ function _back_substitute(R, b, x=[]) =
 // Topics: Matrices, Linear Algebra
 // See Also: linear_solve(), linear_solve3(), matrix_inverse(), rot_inverse(), back_substitute(), cholesky()
 // Usage:
-//   L = cholesky(A);
+//   L = cholesky(A, [transpose]);
 // Description:
 //   Compute the cholesky factor, L, of the symmetric positive definite matrix A.
 //   The matrix L is lower triangular and `L * transpose(L) = A`.  If the A is
 //   not symmetric then an error is displayed.  If the matrix is symmetric but
-//   not positive definite then undef is returned.  
-function cholesky(A) =
+//   not positive definite then undef is returned.
+//   With `transpose=true`, returns the upper triangular factor `U`, where `transpose(U)*U = A`.
+// Arguments:
+//   A = Symmetric positive definite matrix.
+//   transpose = Return the upper triangular factor instead of the lower triangular factor. Default: false
+function cholesky(A,transpose=false) =
   assert(is_matrix(A,square=true),"A must be a square matrix")
   assert(is_matrix_symmetric(A),"Cholesky factorization requires a symmetric matrix")
-  _cholesky(A,ident(len(A)), len(A));
+  let (U=_cholesky(A))
+  transpose || is_undef(U) ? U : transpose(U);
 
-function _cholesky(A,L,n) = 
-    A[0][0]<0 ? undef :     // Matrix not positive definite
-    len(A) == 1 ? submatrix_set(L,[[sqrt(A[0][0])]], n-1,n-1):
+
+function _cholesky(A,j=0) =
+    let(n=len(A))
+    j==n ? A
+  :
     let(
-        i = n+1-len(A)
+       newrow = j==0 ? A[j]
+              : select(A[j],j,n-1) - ([[for(i=[0:j-1]) A[i][j]]] * submatrix(A,[0:j-1],[j:n-1]))[0]
     )
+    newrow[0]<=0 ? undef   // Matrix not positive definite
+  :
     let(
-        sqrtAii = sqrt(A[0][0]),
-        Lnext = [for(j=[0:n-1])
-                  [for(k=[0:n-1])
-                      j<i-1 || k<i-1 ?  (j==k ? 1 : 0)
-                     : j==i-1 && k==i-1 ? sqrtAii
-                     : j==i-1 ? 0
-                     : k==i-1 ? A[j-(i-1)][0]/sqrtAii
-                     : j==k ? 1 : 0]],
-        Anext = submatrix(A,[1:n-1], [1:n-1]) - outer_product(list_tail(A[0]), list_tail(A[0]))/A[0][0]
+       newA = [for(i=[0:n-1]) i!=j ? A[i]
+                                   : concat(repeat(0,j),newrow/sqrt(newrow[0]))]
     )
-    _cholesky(Anext,L*Lnext,n);
+    _cholesky(newA,j+1);
 
 
 // Section: Matrix Properties: Determinants, Norm, Trace

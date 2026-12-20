@@ -8,12 +8,10 @@
 // FileSummary: Joiner shapes for connecting separately printed objects.
 //////////////////////////////////////////////////////////////////////
 
-
-include <rounding.scad>
-
+_BOSL2_JOINERS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: joiners.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 // Section: Half Joiners
-
 
 // Function&Module: half_joiner_clear()
 // Synopsis: Creates a mask to clear space for a {{half_joiner()}}.
@@ -27,18 +25,19 @@ include <rounding.scad>
 // Description:
 //   Creates a mask to clear an area so that a half_joiner can be placed there.
 // Arguments:
-//   l = Length of the joiner to clear space for.
-//   w = Width of the joiner to clear space for.
-//   ang = Overhang angle of the joiner.
+//   l = Length of the joiner to clear space for.  Default: 20
+//   w = Width of the joiner to clear space for.  Default: 10
+//   ang = Overhang angle of the joiner.  Default: 30
 //   ---
-//   clearance = Extra width to clear.
-//   overlap = Extra depth to clear.
+//   clearance = Extra width to clear.  Default: 0
+//   overlap = Extra depth to clear.  Default: 0.01
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   half_joiner_clear();
-function half_joiner_clear(l=20, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP) =
+function half_joiner_clear(l=20, w=10, ang=30, _named, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     let(
         guide = [w/3-get_slop()*2, ang_adj_to_opp(ang, l/3)*2, l/3],
         path = [
@@ -51,8 +50,9 @@ function half_joiner_clear(l=20, w=10, ang=30, clearance=0, overlap=0.01, anchor
         vnf = linear_sweep(dpath, height=w+clearance*2, center=true, spin=90, orient=RIGHT)
     ) reorient(anchor,spin,orient, vnf=vnf, p=vnf);
 
-module half_joiner_clear(l=20, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP)
+module half_joiner_clear(l=20, w=10, ang=30, _named, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     vnf = half_joiner_clear(l=l, w=w, ang=ang, clearance=clearance, overlap=overlap);
     attachable(anchor,spin,orient, vnf=vnf) {
         vnf_polyhedron(vnf, convexity=2);
@@ -72,12 +72,13 @@ module half_joiner_clear(l=20, w=10, ang=30, clearance=0, overlap=0.01, anchor=C
 //   vnf = half_joiner(l, w, [base=], [ang=], [screwsize=], [$slop=]);
 // Description:
 //   Creates a half_joiner object that can be attached to a matching half_joiner2 object.
+//   The length runs along Y.  The mating interface is at Z=0, with nominal anchors based on a box of size `[w,l,2*base]`.
 // Arguments:
-//   l = Length of the half_joiner.
-//   w = Width of the half_joiner.
+//   l = Length of the half_joiner.  Default: 20
+//   w = Width of the half_joiner.  Default: 10
 //   ---
-//   base = Length of the backing to the half_joiner.
-//   ang = Overhang angle of the half_joiner.
+//   base = Length of the backing to the half_joiner.  Default: 10
+//   ang = Overhang angle of the half_joiner.  Default: 30
 //   screwsize = If given, diameter of screwhole.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
@@ -91,7 +92,8 @@ module half_joiner_clear(l=20, w=10, ang=30, clearance=0, overlap=0.01, anchor=C
 //   cuboid(40)
 //       attach([FWD,TOP,RIGHT])
 //           xcopies(20) half_joiner();
-function half_joiner(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP) =
+function half_joiner(l=20, w=10, _named, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         guide = [w/3-get_slop()*2, ang_adj_to_opp(ang, l/3)*2, l/3],
         snap_h = 1,
@@ -227,16 +229,18 @@ function half_joiner(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin
         vnf = xrot(90, p=pvnf)
     ) reorient(anchor,spin,orient, size=[w,l,base*2], p=vnf);
 
-module half_joiner(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP)
+module half_joiner(l=20, w=10, _named, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     vnf = half_joiner(l=l, w=w, base=base, ang=ang, screwsize=screwsize);
-    if (is_list($tags_shown) && in_list("remove",$tags_shown)) {
-        attachable(anchor,spin,orient, size=[w,l,base*2], $tag="remove") {
+    if (is_list($tags_shown) && in_list(str($tag_prefix,"remove"),$tags_shown)) {
+        tag("remove")
+        attachable(anchor,spin,orient, size=[w,l,base*2], no_children=true) {
             half_joiner_clear(l=l, w=w, ang=ang, clearance=1);
-            union();
         }
     } else {
-        attachable(anchor,spin,orient, size=[w,base*2,l], $tag="keep") {
+        tag("keep")
+        attachable(anchor,spin,orient, size=[w,l,base*2]) {
             vnf_polyhedron(vnf, convexity=12);
             children();
         }
@@ -255,12 +259,13 @@ module half_joiner(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0
 //   vnf = half_joiner2(l, w, [base=], [ang=], [screwsize=])
 // Description:
 //   Creates a half_joiner2 object that can be attached to half_joiner object.
+//   The length runs along Y.  The mating interface is at Z=0, with nominal anchors based on a box of size `[w,l,2*base]`.
 // Arguments:
-//   l = Length of the half_joiner.
-//   w = Width of the half_joiner.
+//   l = Length of the half_joiner.  Default: 20
+//   w = Width of the half_joiner.  Default: 10
 //   ---
-//   base = Length of the backing to the half_joiner.
-//   ang = Overhang angle of the half_joiner.
+//   base = Length of the backing to the half_joiner.  Default: 10
+//   ang = Overhang angle of the half_joiner.  Default: 30
 //   screwsize = Diameter of screwhole.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
@@ -273,7 +278,8 @@ module half_joiner(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0
 //   cuboid(40)
 //       attach([FWD,TOP,RIGHT])
 //           xcopies(20) half_joiner2();
-function half_joiner2(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP) =
+function half_joiner2(l=20, w=10, _named, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         guide = [w/3, ang_adj_to_opp(ang, l/3)*2, l/3],
         snap_h = 1,
@@ -439,16 +445,18 @@ function half_joiner2(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spi
         vnf = xrot(90, p=pvnf)
     ) reorient(anchor,spin,orient, size=[w,l,base*2], p=vnf);
 
-module half_joiner2(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP)
+module half_joiner2(l=20, w=10, _named, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     vnf = half_joiner2(l=l, w=w, base=base, ang=ang, screwsize=screwsize);
-    if (is_list($tags_shown) && in_list("remove",$tags_shown)) {
-        attachable(anchor,spin,orient, size=[w,l,base*2], $tag="remove") {
+    if (is_list($tags_shown) && in_list(str($tag_prefix,"remove"),$tags_shown)) {
+        tag("remove")
+        attachable(anchor,spin,orient, size=[w,l,base*2], no_children=true) {
             half_joiner_clear(l=l, w=w, ang=ang, clearance=1);
-            union();
         }
     } else {
-        attachable(anchor,spin,orient, size=[w,base*2,l], $tag="keep") {
+        tag("keep")
+        attachable(anchor,spin,orient, size=[w,l,base*2]) {
             vnf_polyhedron(vnf, convexity=12);
             children();
         }
@@ -470,26 +478,26 @@ module half_joiner2(l=20, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=
 // Usage:
 //   joiner_clear(l, w, [ang=], [clearance=], [overlap=]) [ATTACHMENTS];
 // Arguments:
-//   l = Length of the joiner to clear space for.
-//   w = Width of the joiner to clear space for.
-//   ang = Overhang angle of the joiner.
+//   l = Length of the joiner to clear space for.  Default: 40
+//   w = Width of the joiner to clear space for.  Default: 10
+//   ang = Overhang angle of the joiner.  Default: 30
 //   ---
-//   clearance = Extra width to clear.
-//   overlap = Extra depth to clear.
+//   clearance = Extra width to clear.  Default: 0
+//   overlap = Extra depth to clear.  Default: 0.01
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   joiner_clear();
 function joiner_clear(l=40, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP) = no_function("joiner_clear");
-module joiner_clear(l=40, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP)
+module joiner_clear(l=40, w=10, ang=30, _named, clearance=0, overlap=0.01, anchor=CENTER, spin=0, orient=UP)
 {
-    dmnd_height = l*0.5;
-    dmnd_width = dmnd_height*tan(ang);
-    guide_size = w/3;
-    guide_width = 2*(dmnd_height/2-guide_size)*tan(ang);
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    half_length = l/2+0.01;
+    mask_depth = 2*(half_length/3*tan(ang)+overlap);
+    size = [w+2*max(clearance,-0.01), l+0.01, mask_depth];
 
-    attachable(anchor,spin,orient, size=[w, guide_width, l]) {
+    attachable(anchor,spin,orient, size=size) {
         union() {
             back(l/4) half_joiner_clear(l=l/2+0.01, w=w, ang=ang, overlap=overlap, clearance=clearance);
             fwd(l/4) half_joiner_clear(l=l/2+0.01, w=w, ang=ang, overlap=overlap, clearance=-0.01);
@@ -510,10 +518,10 @@ module joiner_clear(l=40, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER
 // Description:
 //   Creates a joiner object that can be attached to another joiner object.
 // Arguments:
-//   l = Length of the joiner.
-//   w = Width of the joiner.
-//   base = Length of the backing to the joiner.
-//   ang = Overhang angle of the joiner.
+//   l = Length of the joiner.  Default: 40
+//   w = Width of the joiner.  Default: 10
+//   base = Length of the backing to the joiner.  Default: 10
+//   ang = Overhang angle of the joiner.  Default: 30
 //   ---
 //   screwsize = If given, diameter of screwhole.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
@@ -530,15 +538,17 @@ module joiner_clear(l=40, w=10, ang=30, clearance=0, overlap=0.01, anchor=CENTER
 //       zrot_copies(n=2,r=15)
 //         joiner();
 function joiner(l=40, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP) = no_function("joiner");
-module joiner(l=40, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, orient=UP)
+module joiner(l=40, w=10, base=10, ang=30, _named, screwsize, anchor=CENTER, spin=0, orient=UP)
 {
-    if (is_list($tags_shown) && in_list("remove",$tags_shown)) {
-        attachable(anchor,spin,orient, size=[w,l,base*2], $tag="remove") {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    if (is_list($tags_shown) && in_list(str($tag_prefix,"remove"),$tags_shown)) {
+        tag("remove")
+        attachable(anchor,spin,orient, size=[w,l,base*2], no_children=true) {
             joiner_clear(w=w, l=l, ang=ang, clearance=1);
-            union();
         }
     } else {
-        attachable(anchor,spin,orient, size=[w,l,base*2], $tag="keep") {
+        tag("keep")
+        attachable(anchor,spin,orient, size=[w,l,base*2]) {
             union() {
                 back(l/4) half_joiner(l=l/2, w=w, base=base, ang=ang, screwsize=screwsize);
                 fwd(l/4) half_joiner2(l=l/2, w=w, base=base, ang=ang, screwsize=screwsize);
@@ -559,7 +569,7 @@ module joiner(l=40, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, ori
 // See Also: joiner(), snap_pin(), rabbit_clip(), partition(), partition_mask(), partition_cut_mask()
 //
 // Usage:
-//   dovetail(gender, w=|width, h=|height, slide|thickness=, [slope=|angle=], [taper=|back_width=], [chamfer=], [r=|radius=], [round=], [extra=], [entry_slot_length=], [$slop=])
+//   dovetail(gender, w=|width=, h=|height=, slide=|thickness=, [slope=|angle=], [taper=|back_width=], [chamfer=], [r=|radius=], [round=], [extra=], [entry_slot_length=], [$slop=]);
 //
 // Description:
 //   Produces a possibly tapered dovetail joint shape to attach to or subtract from two parts you wish to join together.
@@ -595,9 +605,12 @@ module joiner(l=40, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, ori
 //   chamfer = amount to chamfer the corners of the joint (Default: no chamfer)
 //   r / radius = amount to round over the corners of the joint (Default: no rounding)
 //   round = true to round both corners of the dovetail and give it a puzzle piece look.  Default: false.
-//   $slop = Increase the width of socket by double this amount and depth by this amount to allow adjustment of the fit.
+//   $slop = Clearance measured normal to the mating faces of the female joint.  
 //   extra = amount of extra length and base extension added to dovetails for unions and differences.  Default: 0.01
-//   entry_slot_length = length of a mask of sufficient width and depth for a male dovetail to fit ahead of the female dovetail. Ignored when gender == "male".
+//   entry_slot_length = length of a mask of sufficient width and depth for a male dovetail to fit ahead of the female dovetail. Ignored when gender == "male".  Default: 0
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+//   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP` for male, `DOWN` for female
 // Example: Ordinary straight dovetail, male version (sticking up) and female version (below the xy plane)
 //   dovetail("male", width=15, height=8, slide=30);
 //   right(20) dovetail("female", width=15, height=8, slide=30);
@@ -661,8 +674,9 @@ module joiner(l=40, w=10, base=10, ang=30, screwsize, anchor=CENTER, spin=0, ori
 //                                  height=8, slope=2, entry_slot_length=17);
 //   }
 function dovetail(gender, width, height, slide, h, w, angle, slope, thickness, taper, back_width, chamfer, extra=0.01, entry_slot_length=0, r, radius, round=false, anchor=BOTTOM, spin=0, orient) = no_function("dovetail");
-module dovetail(gender, width, height, slide, h, w, angle, slope, thickness, taper, back_width, chamfer, extra=0.01, entry_slot_length=0, r, radius, round=false, anchor=BOTTOM, spin=0, orient)
+module dovetail(gender, width, height, slide, _named, h, w, angle, slope, thickness, taper, back_width, chamfer, extra=0.01, entry_slot_length=0, r, radius, round=false, anchor=BOTTOM, spin=0, orient)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     radius = get_radius(r1=radius,r2=r);
     slide = one_defined([slide,thickness],"slide,thickness");
     h = one_defined([h,height],"h,height");
@@ -813,7 +827,7 @@ module _pin_shaft(r, lStraight, nub, nubscale, stretch, d, pointed)
 function _pin_size(size) =
   is_undef(size) ? [] :
   let(sizeok = in_list(size,["tiny", "small","medium", "large", "standard"]))
-  assert(sizeok,"Pin size must be one of \"tiny\", \"small\", \"medium\" or \"standard\"")
+  assert(sizeok,"Pin size must be one of \"tiny\", \"small\", \"medium\", \"standard\" or \"large\"")
   size=="standard" || size=="large" ?
      struct_set([], ["length", 10.8,
                      "diameter", 7,
@@ -851,7 +865,7 @@ function _pin_size(size) =
 // Topics: Joiners, Parts
 // See Also: snap_pin_socket(), joiner(), dovetail(), snap_pin(), rabbit_clip()
 // Usage:
-//    snap_pin(size, [pointed=], [anchor=], [spin=], [orient]=) [ATTACHMENTS];
+//    snap_pin(size, [pointed=], [anchor=], [spin=], [orient=]) [ATTACHMENTS];
 //    snap_pin(r=|radius=|d=|diameter=, l=|length=, nub_depth=, snap=, thickness=, [clearance=], [preload=], [pointed=]) [ATTACHMENTS];
 // Description:
 //    Creates a snap pin that can be inserted into an appropriate socket to connect two objects together.  You can choose from some standard
@@ -861,14 +875,20 @@ function _pin_size(size) =
 //    orientation (FRONT) and anchor (FRONT) places the pin in a printable configuration, flat side down on the xy plane.
 //    The tightness of fit is determined by `preload` and `clearance`.  To make pins tighter increase `preload` and/or decrease `clearance`.
 //    .
-//    The "large" or "standard" size pin has a length of 10.8 and diameter of 7.  The "medium" pin has a length of 8 and diameter of 4.6.  The "small" pin
-//    has a length of 6 and diameter of 3.2.  The "tiny" pin has a length of 4 and a diameter of 2.5.
+//    The standard preset pin dimensions in mm are:
+//    .
+//    Size | length | diameter | snap | nub_depth | thickness | preload
+//    ---- | ------ | -------- | ---- | --------- | --------- | -------
+//    "tiny" | 4 | 2.5 | 0.25 | 0.9 | 0.8 | 0.10
+//    "small" | 6 | 3.2 | 0.40 | 1.2 | 1.0 | 0.16
+//    "medium" | 8 | 4.6 | 0.45 | 1.5 | 1.4 | 0.20
+//    "standard" / "large" | 10.8 | 7 | 0.50 | 1.8 | 1.8 | 0.20
 //    .
 //    This pin is based on https://www.thingiverse.com/thing:213310 by Emmett Lalishe
 //    and a modified version at https://www.thingiverse.com/thing:3218332 by acwest
 //    and distributed under the Creative Commons - Attribution - Share Alike License
 // Arguments:
-//    size = text string to select from a list of predefined sizes, one of "standard", "medium", "small", or "tiny".
+//    size = text string to select from a list of predefined sizes, one of "standard" (alias "large"), "medium", "small", or "tiny".
 //    ---
 //    pointed = set to true to get a pointed pin, false to get one with a rounded end.  Default: true
 //    r/radius = radius of the pin
@@ -877,15 +897,18 @@ function _pin_size(size) =
 //    nub_depth = the distance of the nub from the base of the pin
 //    snap = how much snap the pin provides (the nub projection)
 //    thickness = thickness of the pin walls
-//    pointed = if true the pin is pointed, otherwise it has a rounded tip.  Default: true
 //    clearance = how far to shrink the pin away from the socket walls.  Default: 0.2
 //    preload = amount to move the nub towards the pin base, which can create tension from the misalignment with the socket.  Default: 0.2
+//    anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `FRONT`
+//    spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+//    orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `FRONT`
 // Example: Pin in native orientation
 //    snap_pin("standard", anchor=CENTER, orient=UP, thickness = 1, $fn=40);
 // Example: Pins oriented for printing
 //    xcopies(spacing=10, n=4) snap_pin("standard", $fn=40);
-function snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, clearance=0.2, preload, pointed=true, anchor=FRONT, spin=0, orient=FRONT, center) =no_function("snap_pin");
-module snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, clearance=0.2, preload, pointed=true, anchor=FRONT, spin=0, orient=FRONT, center) {
+function snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, clearance=0.2, preload, pointed=true, anchor=FRONT, spin=0, orient=FRONT) =no_function("snap_pin");
+module snap_pin(size,_named, r,radius,d,diameter, l,length, nub_depth, snap, thickness, clearance=0.2, preload, pointed=true, anchor=FRONT, spin=0, orient=FRONT) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
   preload_default = 0.2;
   sizedat = _pin_size(size);
   radius = get_radius(r1=r,r2=radius,d1=d,d2=diameter,dflt=struct_val(sizedat,"diameter")/2);
@@ -897,16 +920,21 @@ module snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, 
 
   nubscale = 0.9;      // Mysterious arbitrary parameter
 
+  // Original comment:
   // The basic pin assumes a rounded cap of length sqrt(2)*r, which defines lStraight.
   // If the point is enabled the cap length is instead 2*r
   // preload shrinks the length, bringing the nubs closer together
+  
+  // Chatgpt said: Keep the fitted pin geometry; derive its anchor height from the actual cap.
+  // Preload moves the nubs toward the center without changing the shaft length.
 
   rInner = radius - clearance;
   stretch = sqrt(2)*radius/rInner;  // extra stretch factor to make cap have proper length even though r is reduced.
   lStraight = length - sqrt(2) * radius - clearance;
-  lPin = lStraight + (pointed ? 2*radius : sqrt(2)*radius);
+  cap_height = max(stretch*rInner, pointed ? (stretch+1)*rInner/sqrt(2) : 0);
+  lPin = lStraight + cap_height;
   attachable(anchor=anchor,spin=spin, orient=orient,
-             size=[nubscale*(2*rInner+2*snap + clearance),radius*sqrt(2)-2*clearance,2*lPin]){
+             size=[2*rInner+2*snap+clearance,radius*sqrt(2)-2*clearance,2*lPin]){
   zflip_copy()
       difference() {
         intersection() {
@@ -936,10 +964,9 @@ module snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, 
 //   The socket extends 0.02 extra below its bottom anchor point so that differences will work correctly.  (You must have $overlap smaller than 0.02 in
 //   attach or the socket will be beneath the surface of the parent object.)
 //   .
-//   The "large" or "standard" size pin has a length of 10.8 and diameter of 7.  The "medium" pin has a length of 8 and diameter of 4.6.  The "small" pin
-//   has a length of 6 and diameter of 3.2.  The "tiny" pin has a length of 4 and a diameter of 2.5.
+//   See the preset table in {{snap_pin()}} for all size parameters.  Sockets use length, diameter, snap, and nub_depth.
 // Arguments:
-//   size = text string to select from a list of predefined sizes, one of "standard", "medium", "small", or "tiny".
+//   size = text string to select from a list of predefined sizes, one of "standard" (alias "large"), "medium", "small", or "tiny".
 //   ---
 //   pointed = set to true to get a pointed pin, false to get one with a rounded end.  Default: true
 //   r/radius = radius of the pin
@@ -948,8 +975,10 @@ module snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, 
 //   nub_depth = the distance of the nub from the base of the pin
 //   snap = how much snap the pin provides (the nub projection)
 //   fixed = if true the pin cannot rotate, if false it can.  Default: true
-//   pointed = if true the socket has a pointed tip.  Default: true
 //   fins = if true supporting fins are included.  Default: false
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+//   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `DOWN`
 // Example:  The socket shape itself in native orientation.
 //   snap_pin_socket("standard", anchor=CENTER, orient=UP, fins=true, $fn=40);
 // Example:  A spinning socket with fins:
@@ -962,7 +991,8 @@ module snap_pin(size,r,radius,d,diameter, l,length, nub_depth, snap, thickness, 
 //       position(TOP+FRONT)snap_pin_socket("standard");
 //     }
 function snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fixed=true, pointed=true, fins=false, anchor=BOTTOM, spin=0, orient=DOWN) = no_function("snap_pin_socket");
-module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fixed=true, pointed=true, fins=false, anchor=BOTTOM, spin=0, orient=DOWN) {
+module snap_pin_socket(size, _named, r, radius, l,length, d,diameter,nub_depth, snap, fixed=true, pointed=true, fins=false, anchor=BOTTOM, spin=0, orient=DOWN) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
   sizedat = _pin_size(size);
   radius = get_radius(r1=r,r2=radius,d1=d,d2=diameter,dflt=struct_val(sizedat,"diameter")/2);
   length = first_defined([l,length,struct_val(sizedat,"length")]);
@@ -973,7 +1003,7 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
   lPin = length + (pointed?(2-sqrt(2))*radius:0);
   lStraight = lPin - (pointed?sqrt(2)*radius:radius);
   attachable(anchor=anchor,spin=spin,orient=orient,
-             size=[2*(radius+snap),radius*sqrt(2),lPin])
+             size=[2*(radius+snap),fixed ? radius*sqrt(2) : 2*(radius+snap),lPin])
   {
   down(lPin/2)
     intersection() {
@@ -999,16 +1029,16 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 // Topics: Joiners, Parts
 // See Also: snap_pin(), joiner(), dovetail(), snap_pin(), rabbit_clip()
 // Usage:
-//   rabbit_clip(type, length, width, snap, thickness, depth, [compression=], [clearance=], [lock=], [lock_clearance=], [splineteps=], [anchor=], [orient=], [spin=]) [ATTACHMENTS];
+//   rabbit_clip(type, length, width, snap, thickness, depth, [compression=], [clearance=], [lock=], [lock_clearance=], [splinesteps=], [anchor=], [orient=], [spin=]) [ATTACHMENTS];
 // Description:
-//   Creates a clip with two flexible ears to lock into a mating socket, or create a mask to produce the appropriate
+//   Creates a clip with two flexible ears to snap into a mating socket, or create a mask to produce the appropriate
 //   mating socket.  The clip can be made to insert and release easily, or to hold much better, or it can be
 //   created with locking flanges that will make it very hard or impossible to remove.  Unlike the snap pin, this clip
 //   is rectangular and can be made at any height, so a suitable clip could be very thin.  It's also possible to get a
 //   solid connection with a short pin.
 //   .
 //   The type parameters specifies whether to make a clip, a socket mask, or a double clip.  The length is the
-//   total nominal length of the clip.  (The actual length will be very close, but not equal to this.)  The width
+//   total nominal length of the (single) clip.  (The actual length will be very close, but not equal to this.)  The width
 //   gives the nominal width of the clip, which is the actual width of the clip at its base.  The snap parameter
 //   gives the depth of the clip sides, which controls how easy the clip is to insert and remove.  The clip "ears" are
 //   made over-wide by the compression value.  A nonzero compression helps make the clip secure in its socket.
@@ -1018,9 +1048,18 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 //   make the socket with a larger depth than the clip (try 0.4 mm) to allow ease of insertion of the clip.  The clearance
 //   value does not apply to the depth.  The splinesteps parameter increases the sampling of the clip curves.
 //   .
-//   By default clips appear with orient=UP and sockets with orient=DOWN.  The clips and sockets extend 0.02 units below
+//   By default clips appear with orient=UP and sockets with orient=DOWN.  With double clips the default is orient=BACK, the
+//   proper position for stand-alone printing.  The clips and sockets extend 0.02 units below
 //   their base so that unions and differences will work without trouble, but be sure that the attach overlap is smaller
 //   than 0.02.
+//   .
+//   When you set `lock=true` the clip has locking flanges that allow it to be easily inserted but block removal of the clip.
+//   You you leave an access point in the socket wall this can allow a clip that locks in place but can be released by pressing
+//   on the ears of the clip.  You can also set lock to a direction like LEFT or RIGHT to create just one locking clip.
+//   When you make a double clip, setting `lock=LEFT` will create a locking flange on the left side of both clips, and
+//   setting `lock=TOP` will create locking flanges at the top end (which points along the Y axis by default because of the
+//   default BACK orientation).  You can also use corners like `TOP+LEFT` or give a list like `[TOP+LEFT,BOTTOM+RIGHT]`.
+//   These directions refer to the native clip before applying `orient`.
 //   .
 //   The first figure shows the dimensions of the rabbit clip.  The second figure shows the clip in red overlayed on
 //   its socket in yellow.  The left clip has a nonzero clearance, so its socket is bigger than the clip all around.
@@ -1053,7 +1092,6 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 //      stroke([[tip.x+2, 19.3], tip+[.1,.1]], width=.15, endcap2="arrow2");
 //   }
 //   }
-//
 // Figure(2DMed,NoAxes):
 //   snap=1.5;
 //   comp=0;
@@ -1082,11 +1120,11 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 //   ---
 //   compression = excess width at the "ears" to lock more tightly.  Default: 0.1
 //   clearance = extra space in the socket for easier insertion.  Default: 0.1
-//   lock = set to true to make a locking clip that may be irreversible.  Default: false
+//   lock = set to true to make a locking clip that may be irreversible. LEFT or RIGHT may be specified for all types to add a locking latch to just that side. For "double" type, TOP or BOTTOM is valid as well as a single corner (e.g. TOP+LEFT) or an array of corners or sides (e.g. [TOP, BOTTOM+RIGHT]). Default: false
 //   lock_clearance = give clearance for the lock.  Default: 0
 //   splinesteps = number of samples in the curves of the clip.  Default: 8
-//   anchor = anchor point for clip
-//   orient = clip orientation.  Default: UP for pins, DOWN for sockets
+//   anchor = Anchor point for clip.  Default: BACK for double clips, BOTTOM otherwise
+//   orient = Clip orientation.  Default: UP for pins, DOWN for sockets, BACK for double clips
 //   spin = spin the clip.  Default: 0
 //
 // Example:  Here are several sizes that work printed in PLA on a Prusa MK3, with default clearance of 0.1 and a depth of 5
@@ -1114,10 +1152,11 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 //   right(17)ydistribute(spacing=28){
 //     test_pair(length=12, width=10, snap=1, thickness=1.2, compression=0.2);
 //     test_pair(length=8, width=7, snap=0.75, thickness=0.8, compression=0.2, lock=true); // With lock, very firm and irreversible
-//     test_pair(length=8, width=7, snap=0.75, thickness=0.8, compression=0.2, lock=true); // With lock, very firm and irreversible
 //   }
 // Example: Double clip to connect two sockets
 //   rabbit_clip("double",length=8, width=7, snap=0.75, thickness=0.8, compression=0.2,depth=5);
+// Example: Double clip with locking top
+//   rabbit_clip("double",length=8, width=7, snap=0.75, thickness=0.8, compression=0.2,depth=5,lock=TOP);
 // Example:  A modified version of the clip that acts like a backpack strap clip, where it locks tightly but you can squeeze to release.
 //   cuboid([25,15,5],anchor=BOTTOM)
 //       attach(BACK)rabbit_clip("pin", length=25, width=25, thickness=1.5, snap=2, compression=0, lock=true, depth=5, lock_clearance=3);
@@ -1130,14 +1169,23 @@ module snap_pin_socket(size, r, radius, l,length, d,diameter,nub_depth, snap, fi
 //         xscale(0.8)
 //         tag("remove")zcyl(l=20,r=13.5, $fn=64);
 //   }
+// Example: Clip that locks only on the right side
+//   rabbit_clip("pin",length=8, width=7, snap=0.75, thickness=0.8, compression=0.2,depth=5,lock=RIGHT);
 
 function rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1,  clearance=.1, lock=false, lock_clearance=0,
                    splinesteps=8, anchor, orient, spin=0) = no_function("rabbit_clip");
 
-module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1,  clearance=.1, lock=false, lock_clearance=0,
+module rabbit_clip(type, length, width,  snap, thickness, depth, _named, compression=0.1,  clearance=.1, lock=false, lock_clearance=0,
                    splinesteps=8, anchor, orient, spin=0)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 6 are accepted)");
   legal_types = ["pin","socket","male","female","double"];
+
+  // TOP, BOTTOM, LEFT, RIGHT, or any corner thereof
+  function valid_edge_or_corner(v) = same_shape(v, TOP) && v[1] == 0 && (abs(v[0]) == 1 || abs(v[2]) == 1);
+  function valid_edge_or_corner_vector(v) = is_consistent(v, TOP) && all( [for (i = v) valid_edge_or_corner(i)] );
+  function valid_double_lock() = valid_edge_or_corner(lock) || valid_edge_or_corner_vector(lock);
+  function valid_lock() = is_bool(lock) || lock == LEFT || lock == RIGHT || (type == "double" && valid_double_lock());
   check =
     assert(is_num(width) && width>0,"Width must be a positive value")
     assert(is_num(length) && length>0, "Length must be a positive value")
@@ -1145,16 +1193,45 @@ module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1
     assert(is_num(snap) && snap>=0, "Snap must be a non-negative value")
     assert(is_num(depth) && depth>0, "Depth must be a positive value")
     assert(is_num(compression) && compression >= 0, "Compression must be a nonnegative value")
-    assert(is_bool(lock))
     assert(is_num(lock_clearance))
+    assert(valid_lock(), type != "double" ? str("lock must be one of true, false, LEFT, or RIGHT for type \"", type, "\"")
+            : "for type \"double\", lock must be either true, false, a direction with no Y component (no FWD or BACK), or a list of such directions (e.g. [LEFT,RIGHT+TOP])")
     assert(in_list(type,legal_types),str("type must be one of ",legal_types));
+
+  module apply_lock() {
+    if( lock == RIGHT )
+      children();
+    else if( lock == LEFT )
+      xflip()
+        children();
+    else if( lock )
+      xflip_copy()
+        children();
+    // ignore children otherwise
+  }
+
+  function is_edge_or_corner(v, e1, e2) = v == e1 || v == e2 || v == e1 + e2;
+  function relative_lock_vector_value(edge) = let(left = len([for (v = lock) if(is_edge_or_corner(v, LEFT, edge)) v]) > 0,
+          right = len([for (v = lock) if (is_edge_or_corner(v, RIGHT, edge)) v]) > 0)
+      left && right ? true :
+      left ? LEFT :
+      right ? RIGHT :
+      false;
+  function relative_lock_value(edge) = is_bool(lock) ? lock :
+      lock == TOP || lock == BOTTOM ? lock == edge :
+      lock == LEFT || lock == RIGHT ? lock :
+      same_shape(lock, TOP) && lock * edge == 1 ? lock - edge :
+      relative_lock_vector_value(edge);
+
   if (type=="double") {
     attachable(size=[width+2*compression, depth, 2*length], anchor=default(anchor,BACK), spin=spin, orient=default(orient,BACK)){
       union(){
-        rabbit_clip("pin", length=length, width=width, snap=snap, thickness=thickness, depth=depth, compression=compression,
-                    lock=lock, anchor=BOTTOM, orient=UP);
-        rabbit_clip("pin", length=length, width=width, snap=snap, thickness=thickness, depth=depth, compression=compression,
-                    lock=lock, anchor=BOTTOM, orient=DOWN);
+        rabbit_clip(type="pin", length=length, width=width, snap=snap, thickness=thickness, depth=depth, compression=compression,
+                    lock=relative_lock_value(TOP), lock_clearance=lock_clearance, splinesteps=splinesteps, anchor=BOTTOM, orient=UP);
+        bottom_lock = relative_lock_value(BOTTOM);
+        // the bottom pin is rotated when it is attached, so it needs to be flipped when applying LEFT or RIGHT
+        rabbit_clip(type="pin", length=length, width=width, snap=snap, thickness=thickness, depth=depth, compression=compression,
+                    lock=is_bool(bottom_lock) ? bottom_lock : xflip(bottom_lock), lock_clearance=lock_clearance, splinesteps=splinesteps, anchor=BOTTOM, orient=DOWN);
         cuboid([width-thickness, depth, thickness]);
       }
       children();
@@ -1224,8 +1301,7 @@ module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1
       xrot(90)
         translate([0,-(bounds[1].y-bounds[0].y)/2+default_overlap,-depth/2])
         linear_extrude(height=depth, convexity=10) {
-            if (lock)
-              xflip_copy()
+            apply_lock()
               right(clearance)
               polygon([sidepath[1]+[-thickness/10,lock_clearance],
                        sidepath[2]-[thickness*.75,0],
@@ -1249,7 +1325,7 @@ module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1
 // Synopsis: Creates a Hirth face spline that locks together two cylinders.
 // SynTags: Geom
 // Usage:
-//   hirth(n, ir|id=, or|od=, tooth_angle, [cone_angle=], [chamfer=], [rounding=], [base=], [crop=], [anchor=], [spin=], [orient=]
+//   hirth(n, ir|id=, or|od=, [tooth_angle=], [cone_angle=], [chamfer=], [rounding=], [base=], [crop=], [skew=], [rot=], [anchor=], [spin=], [orient=]) [ATTACHMENTS];
 // Description:
 //   Create a Hirth face spline.  The Hirth face spline is a joint that locks together two cylinders using radially
 //   positioned triangular teeth on the ends of the cylinders.  If the joint is held together (e.g. with a screw) then
@@ -1299,6 +1375,7 @@ module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1
 //   n = number of teeth
 //   ir/id = inner radius or diameter
 //   or/od = outer radius or diameter
+//   ---
 //   tooth_angle = nominal tooth angle.  Default: 60
 //   cone_angle = raise or lower the angle of the teeth in the radial direction.  Default: 0
 //   skew = skew the tooth shape.  Default: 0
@@ -1339,8 +1416,9 @@ module rabbit_clip(type, length, width,  snap, thickness, depth, compression=0.1
 // Example(3D,NoScale): If you want to change how tall the teeth are you do that by changing the tooth angle.  Increasing the tooth angle makes the teeth shorter:
 //   hirth(17,20,50,tooth_angle=120,skew=0, base=5, rounding=0.05, crop=true);
 
-module hirth(n, ir, or, id, od, tooth_angle=60, cone_angle=0, chamfer, rounding, base=1, crop=false,skew=0, rot=false, orient,anchor,spin)
+module hirth(n, ir, or, _named, id, od, tooth_angle=60, cone_angle=0, chamfer, rounding, base=1, crop=false,skew=0, rot=false, orient,anchor,spin)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
   ir = get_radius(r=ir,d=id);
   or = get_radius(r=or,d=od);
   dummy = assert(all_positive([ir]), "ir/id must be a positive value")
@@ -1419,7 +1497,8 @@ module hirth(n, ir, or, id, od, tooth_angle=60, cone_angle=0, chamfer, rounding,
   topouter = down(cone_height*ir,[for(ang=lerpn(0,360,n,endpoint=false))
                                   each zrot(ang+ang_ofs,cyl_proj(factor*or,profile))]);
 
-  safebottom = min(min(column(topinner,2)), min(column(topouter,2))) - base - (crop?1:0);
+  safebottom = crop ? min(bottom, min(min(column(topinner,2)), min(column(topouter,2))) - base) - 1
+                   : bottom;
   
   botinner = [for(val=topinner) [val.x,val.y,safebottom]];
   botouter = [for(val=topouter) [val.x,val.y,safebottom]];  
@@ -1428,13 +1507,15 @@ module hirth(n, ir, or, id, od, tooth_angle=60, cone_angle=0, chamfer, rounding,
   datamin = min(min(column(topinner,2)), min(column(topouter,2)));
   
   anchors = [
-             named_anchor("teeth_bot", [0,0,bottom], DOWN)
+             named_anchor("teeth_bot", [0,0,bottom+base], DOWN)
             ];
   attachable(anchor=anchor,spin=spin,orient=orient, r=or, h=-2*bottom,anchors=anchors){
       intersection(){
         vnf_polyhedron(vnf_vertex_array(vert, reverse=true, col_wrap=true, row_wrap=true),convexity=min(10,n));
         if (crop)
-           zmove(bottom)tube(or=or,ir=ir,height=4*or,anchor=BOT,$fa=1,$fs=1);
+           zmove(bottom)tube(or=or,ir=ir,
+                             height=max(max(column(topinner,2)),max(column(topouter,2)))-bottom+1,
+                             anchor=BOT,$fa=1,$fs=1);
       }
     children();
   }

@@ -7,12 +7,19 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Math
-// FileSummary: Geometrical calculations including intersections of lines, circles and planes, circle from 3 points
+// FileTitle: Geometry
+// FileSummary: Intersections, distances, tangents, and measurements for lines, circles, polygons, and planes.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
 
+_BOSL2_GEOMETRY = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: geometry.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 // Section: Lines, Rays, and Segments
+//   At large coordinate magnitudes, use well-separated points to define a line. Near-coincident
+//   defining points are rejected when their separation is at most `eps` times the larger endpoint
+//   distance from the origin (default `eps=1e-9`).  
 
 // Function: is_point_on_line()
 // Synopsis: Determine if a point is on a line, ray or segment. 
@@ -29,14 +36,14 @@
 //   point = The point to test.
 //   line = Array of two points defining the line, ray, or segment to test against.
 //   bounded = boolean or list of two booleans defining endpoint conditions for the line. If false treat the line as an unbounded line.  If true treat it as a segment.  If [true,false] treat as a ray, based at the first endpoint.  Default: false
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function is_point_on_line(point, line, bounded=false, eps=EPSILON) =
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function is_point_on_line(point, line, bounded=false, eps=_EPSILON) =
     assert(is_finite(eps) && (eps>=0), "\nThe tolerance should be a non-negative value." )
     assert(is_vector(point), "\nPoint must be a vector.")
     assert(_valid_line(line, len(point),eps),"\nGiven line is not valid.")
     _is_point_on_line(point, line, bounded,eps);
 
-function _is_point_on_line(point, line, bounded=false, eps=EPSILON) =
+function _is_point_on_line(point, line, bounded=false, eps=_EPSILON) =
     let( 
         v1 = (line[1]-line[0]),
         v0 = (point-line[0]),
@@ -46,7 +53,7 @@ function _is_point_on_line(point, line, bounded=false, eps=EPSILON) =
     ) 
     norm_crossprod <= eps*norm(v1) 
     && (!bounded[0] || t>=-eps) 
-    && (!bounded[1] || t<1+eps) ;
+    && (!bounded[1] || t<=1+eps) ;
 
 
 ///Internal - distance from point `d` to the line passing through the origin with unit direction n
@@ -55,12 +62,12 @@ function _dist2line(d,n) = norm(d-(d * n) * n);
 
 
 ///Internal
-function _valid_line(line,dim,eps=EPSILON) =
+function _valid_line(line,dim,eps=_EPSILON) =
     is_matrix(line,2,dim)
     && norm(line[1]-line[0])>eps*max(norm(line[1]),norm(line[0]));
 
 //Internal
-function _valid_plane(p, eps=EPSILON) = is_vector(p,4) && ! approx(norm(p),0,eps);
+function _valid_plane(p, eps=_EPSILON) = is_vector(p,4) && norm([p.x,p.y,p.z])>0;
 
 
 /// Internal Function: _is_at_left()
@@ -73,7 +80,7 @@ function _valid_plane(p, eps=EPSILON) = is_vector(p,4) && ! approx(norm(p),0,eps
 ///   pt = The 2d point to check position of.
 ///   line  = Array of two 2d points forming the line segment to test against.
 ///   eps = Tolerance in the geometrical tests.
-function _is_at_left(pt,line,eps=EPSILON) = _tri_class([pt,line[0],line[1]],eps) <= 0;
+function _is_at_left(pt,line,eps=_EPSILON) = _tri_class([pt,line[0],line[1]],eps) <= 0;
 
 
 /// Internal Function: _degenerate_tri()
@@ -86,7 +93,7 @@ function _is_at_left(pt,line,eps=EPSILON) = _tri_class([pt,line[0],line[1]],eps)
 ///   tri = A list of three 2d points
 ///   eps = Tolerance in the geometrical tests.
 function _degenerate_tri(tri,eps) =
-    max(norm(tri[0]-tri[1]), norm(tri[1]-tri[2]), norm(tri[2]-tri[0])) < eps ;
+    min(norm(tri[0]-tri[1]), norm(tri[1]-tri[2]), norm(tri[2]-tri[0])) <= eps ;
     
 
 /// Internal Function: _tri_class()
@@ -100,7 +107,7 @@ function _degenerate_tri(tri,eps) =
 /// Arguments:
 ///   tri = A list of the three 2d vertices of a triangle.
 ///   eps = Tolerance in the geometrical tests.
-function _tri_class(tri, eps=EPSILON) =
+function _tri_class(tri, eps=_EPSILON) =
     let( crx = cross(tri[1]-tri[2],tri[0]-tri[2]) )
     abs( crx ) <= eps*norm(tri[1]-tri[2])*norm(tri[0]-tri[2]) ? 0 : sign( crx );
     
@@ -118,7 +125,7 @@ function _tri_class(tri, eps=EPSILON) =
 ///   point = The point to check position of.
 ///   tri  =  A list of the three 2d vertices of a triangle.
 ///   eps = Tolerance in the geometrical tests.
-function _pt_in_tri(point, tri, eps=EPSILON) = 
+function _pt_in_tri(point, tri, eps=_EPSILON) = 
     min(  _tri_class([tri[0],tri[1],point],eps), 
           _tri_class([tri[1],tri[2],point],eps), 
           _tri_class([tri[2],tri[0],point],eps) );
@@ -135,7 +142,7 @@ function _pt_in_tri(point, tri, eps=EPSILON) =
 /// Arguments:
 ///   point = The point to check position of.
 ///   line  = Array of two points forming the line segment to test against.
-function _point_left_of_line2d(point, line, eps=EPSILON) =
+function _point_left_of_line2d(point, line, eps=_EPSILON) =
     assert( is_vector(point,2) && is_vector(line*point, 2), "\nImproper input." )
 //    cross(line[0]-point, line[1]-line[0]);
     _tri_class([point,line[1],line[0]],eps);
@@ -153,8 +160,8 @@ function _point_left_of_line2d(point, line, eps=EPSILON) =
 //   a = First point or list of points.
 //   b = Second point or undef; it should be undef if `c` is undef
 //   c = Third point or undef.
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function is_collinear(a, b, c, eps=EPSILON) =
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function is_collinear(a, b, c, eps=_EPSILON) =
     assert( is_path([a,b,c],dim=undef)
             || ( is_undef(b) && is_undef(c) && is_path(a,dim=undef) ),
             "\nInput should be 3 points or a list of points with same dimension.")
@@ -205,7 +212,7 @@ function point_line_distance(pt, line, bounded=false) =
 // Example:
 //   dist = segment_distance([[-14,3], [-15,9]], [[-10,0], [10,0]]);  // Returns: 5
 //   dist2 = segment_distance([[-5,5], [5,-5]], [[-10,3], [10,-3]]);  // Returns: 0
-function segment_distance(seg1, seg2,eps=EPSILON) =
+function segment_distance(seg1, seg2,eps=_EPSILON) =
     assert( is_matrix(concat(seg1,seg2),4), "\nInputs should be two valid segments." )
     convex_distance(seg1,seg2,eps);
 
@@ -247,11 +254,11 @@ function line_normal(p1,p2) =
 // the extension of the segment.  If lines are parallel or coincident then
 // it returns undef.
 
-function _general_line_intersection(s1,s2,eps=EPSILON) =
+function _general_line_intersection(s1,s2,eps=_EPSILON) =
     let(
         denominator = cross(s1[0]-s1[1],s2[0]-s2[1])
     )
-    approx(denominator,0,eps=eps) ? undef :
+    abs(denominator)<=eps*norm(s1[1]-s1[0])*norm(s2[1]-s2[0]) ? undef :
     let(
         t = cross(s1[0]-s2[0],s2[0]-s2[1]) / denominator,
         u = cross(s1[0]-s2[0],s1[0]-s1[1]) / denominator
@@ -281,7 +288,7 @@ function _general_line_intersection(s1,s2,eps=EPSILON) =
 //    bounded2 = boolean or list of two booleans defining which ends are bounded for line2.  Default: [false,false]
 //    ---
 //    bounded = boolean or list of two booleans defining which ends are bounded for both lines.  The bounded1 and bounded2 parameters override this if both are given.
-//    eps = tolerance for geometric comparisons.  Default: `EPSILON` (1e-9)
+//    eps = tolerance for geometric comparisons.  Default: 1e-9
 // Example(2D):  The segments do not intersect but the lines do in this example. 
 //    line1 = 10*[[9, 4], [5, 7]];
 //    line2 = 10*[[2, 3], [6, 5]];
@@ -302,7 +309,8 @@ function _general_line_intersection(s1,s2,eps=EPSILON) =
 //    stroke(line1);
 //    stroke(line2);
 //    isect = line_intersection(line1, line2, bounded=true);  // Returns undef
-function line_intersection(line1, line2, bounded1, bounded2, bounded, eps=EPSILON) =
+function line_intersection(line1, line2, bounded1, bounded2, _named, bounded, eps=_EPSILON) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     assert( is_finite(eps) && (eps>=0), "\nThe tolerance should be a non-negative value." )
     assert( _valid_line(line1,dim=2,eps=eps), "\nFirst line invalid.")
     assert( _valid_line(line2,dim=2,eps=eps), "\nSecond line invalid.")
@@ -420,8 +428,8 @@ function line_closest_point(line, pt, bounded=false) =
 //   means minimal perpendiclular point-line distances, not minimal vertical distances as one would get with least-squares fitting).
 // Arguments:
 //   points = The list of points to find the line through.
-//   check_collinear = If true, don't verify that all points are collinear.  Default: false
-//   eps = How much variance is allowed in testing each point against the line.  Default: `EPSILON` (1e-9)
+//   check_collinear = If true, verify that all points are collinear within eps. Default: false
+//   eps = How much variance is allowed in testing each point against the line.  Default: 1e-9
 // Example(FlatSpin,VPD=250): A line fitted to a cloud of points.
 //   points = rot(45, v=[-0.5,1,0],
 //       p=random_points(100,3,scale=[5,5,50],seed=47));
@@ -434,7 +442,7 @@ function _line_greatest_distance(points,line) = // internal function
     : let(d = [ for(p=points) point_line_distance(p, line) ])
         max(d);
 
-function line_from_points(points, check_collinear=false, eps=EPSILON, fast) =
+function line_from_points(points, check_collinear=false, eps=_EPSILON, fast) =
     assert( is_path(points), "\nInvalid point list." )
     assert( is_finite(eps) && (eps>=0), "\nThe tolerance should be a non-negative value." )
     len(points) == 2
@@ -468,15 +476,15 @@ function line_from_points(points, check_collinear=false, eps=EPSILON, fast) =
 //   Returns true if the given 3D points are non-collinear and are on a plane.
 // Arguments:
 //   points = The points to test.
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function is_coplanar(points, eps=EPSILON) =
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function is_coplanar(points, eps=_EPSILON) =
     assert( is_path(points,dim=3) , "\nInput should be a list of 3D points." )
     assert( is_finite(eps) && eps>=0, "\nThe tolerance should be a non-negative value." )
     len(points)<=2 ? false
       : let( ip = _noncollinear_triple(points,error=false,eps=eps) )
         ip == [] ? false :
         let( plane  = plane3pt(points[ip[0]],points[ip[1]],points[ip[2]]) )
-        _pointlist_greatest_distance(points,plane) < eps;
+        _pointlist_greatest_distance(points,plane) <= eps;
 
 
 
@@ -516,7 +524,7 @@ function plane3pt(p1, p2, p3) =
 //   Given a list of 3d points, and the indices of three of those points,
 //   generates the normalized cartesian equation of a plane that those points all
 //   lie on. If the points are not collinear, returns [A,B,C,D] where Ax+By+Cz=D is the equation of a plane.
-//   If they are collinear, returns [].
+//   If they are collinear, returns undef.
 // Arguments:
 //   points = A list of points.
 //   i1 = The index into `points` of the first point on the plane.
@@ -560,7 +568,7 @@ function plane_from_normal(normal, pt=[0,0,0]) =
 // Based on: https://en.wikipedia.org/wiki/Eigenvalue_algorithm
 function _eigenvals_symm_3(M) =
   let( p1 = pow(M[0][1],2) + pow(M[0][2],2) + pow(M[1][2],2) )
-  (p1<EPSILON)
+  (p1<_EPSILON)
   ? -sort(-[ M[0][0], M[1][1], M[2][2] ]) //  diagonal matrix: eigenvals in decreasing order
   : let(  q  = (M[0][0]+M[1][1]+M[2][2])/3,
           B  = (M - q*ident(3)),
@@ -584,18 +592,21 @@ function _eigenvec_symm_3(M,evals,i=0) =
         A = (M - evals[(i+1)%3]*I) * (M - evals[(i+2)%3]*I) ,
         k = max_index( [for(i=[0:2]) norm(A[i]) ])
     )
-    norm(A[k])<EPSILON ? I[k] : A[k]/norm(A[k]);
+    norm(A[k])<_EPSILON ? I[k] : A[k]/norm(A[k]);
 
 
 // finds the eigenvector corresponding to the smallest eigenvalue of the covariance matrix of a pointlist
 // returns the mean of the points, the eigenvector and the greatest eigenvalue
 function _covariance_evec_eval(points, eigenvalue_id) =
-    let(  pm    = sum(points)/len(points), // mean point
-          Y     = [ for(i=[0:len(points)-1]) points[i] - pm ],
-          M     = transpose(Y)*Y ,     // covariance matrix
-          evals = _eigenvals_symm_3(M), // eigenvalues in decreasing order
-          evec  = _eigenvec_symm_3(M,evals,i=eigenvalue_id) )
-    [pm, evec, evals[0] ];
+    let(
+        pm=sum(points)/len(points),
+        Y=[for(pt=points) pt-pm],
+        M=transpose(Y)*Y,
+        scale=norm_fro(M),
+        normalized=scale==0 ? M : M/scale,
+        evals=_eigenvals_symm_3(normalized),
+        evec=_eigenvec_symm_3(normalized,evals,i=eigenvalue_id)
+    ) [pm,evec,evals[0]*scale];
     
 
 // Function: plane_from_points()
@@ -615,7 +626,7 @@ function _covariance_evec_eval(points, eigenvalue_id) =
 // Arguments:
 //   points = The list of points to find the best-fit plane.
 //   check_coplanar = If true, verify the point coplanarity within `eps` tolerance.  Default: false
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
 // Example(FlatSpin,VPD=320,VPT=[-2,5,-2]): 100 non-coplanar random points (yellow spheres) distributed in a volume, showing the best-fit plane (transparent square) with its normal vector.
 //   points = rot(45, v=[-0.3,1,0],
 //       p=random_points(100,3,scale=[50,50,15],seed=47));
@@ -626,21 +637,23 @@ function _covariance_evec_eval(points, eigenvalue_id) =
 //       color("#06f") anchor_arrow(50, flag=false);
 //       %linear_extrude(0.1) square(100, center=true);
 //   }
-function plane_from_points(points, check_coplanar=false, eps=EPSILON, fast) =
-    assert( is_path(points,dim=3), "\nImproper 3d point list." )
+function plane_from_points(points, check_coplanar=false, eps=_EPSILON, fast) =
+    assert(is_path(points,dim=3) && len(points)>=3, "\nAt least three 3D points are required.")
     assert( is_finite(eps) && (eps>=0), "\nThe tolerance should be a non-negative value." )
+    let(
+        dep=is_def(fast),
+        check=dep ? echo("In plane_from_points() the 'fast' parameter is deprecated; use 'check_coplanar' instead.") fast : check_coplanar
+    )
+    check && _noncollinear_triple(points,error=false,eps=eps)==[] ? undef :
     len(points) == 3
       ? plane3pt(points[0],points[1],points[2]) 
       : let(
-            dep = is_def(fast) ? echo("In plane_from_points() the 'fast' parameter is deprecated; use 'check_coplanar' instead.") true : false,
-            check = dep ? fast : check_coplanar,
             covmix = _covariance_evec_eval(points,2),
             pm     = covmix[0], // point mean
             evec   = covmix[1], // eigenvector corresponding to smallest eigenvalue
-            eval0  = covmix[2], // smallest eigenvalue
             plane  = [ each evec, pm*evec]
         )
-        check && _pointlist_greatest_distance(points,plane)>eps*eval0 ? undef :
+        check && _pointlist_greatest_distance(points,plane)>eps ? undef :
         plane ;
 
 
@@ -649,25 +662,25 @@ function plane_from_points(points, check_coplanar=false, eps=EPSILON, fast) =
 // Topics: Geometry, Planes, Polygons
 // See Also: plane3pt(), plane3pt_indexed(), plane_from_normal(), plane_from_points(), plane_from_polygon()
 // Usage:
-//   plane = plane_from_polygon(points, [check_coplanar], [eps]);
+//   plane = plane_from_polygon(poly, [check_coplanar], [eps]);
 // Description:
 //   Given a 3D planar polygon, returns the normalized cartesian equation of its plane. 
 //   Returns [A,B,C,D] where Ax+By+Cz=D is the equation of the plane where norm([A,B,C])=1.
-//   If not all the points in the polygon are coplanar, then [] is returned.
-//   If `check_coplanar=true` and the points in the list are collinear or not coplanar, then `undef` is returned.
-//   if `check_coplanar=false`, then the coplanarity test is skipped and a plane passing through 3 non-collinear arbitrary points is returned.
-//   The normal direction is determined by the order of the points and the right hand rule.
+//   If `check_coplanar=true` and the points are collinear or not coplanar, returns `undef`.
+//   If `check_coplanar=false`, skips the coplanarity test and uses the polygon normal with a plane
+//   passing through the first point. A zero-area polygon has no normal and returns `undef`.
+//   When viewed from the side toward which the normal points, the polygon winds clockwise.
 // Arguments:
 //   poly = The planar 3D polygon to find the plane of.
 //   check_coplanar = If false, doesn't verify that all points in the polygon are coplanar.  Default: true
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
 // Example(3D):
 //   xyzpath = rot(45, v=[0,1,0], p=path3d(star(n=5,step=2,d=100), 70));
 //   plane = plane_from_polygon(xyzpath);
 //   #stroke(xyzpath,closed=true,width=3);
 //   cp = centroid(xyzpath);
 //   move(cp) rot(from=UP,to=plane_normal(plane)) anchor_arrow(45);
-function plane_from_polygon(poly, check_coplanar=true, eps=EPSILON, fast) =
+function plane_from_polygon(poly, check_coplanar=true, eps=_EPSILON, fast) =
     assert( is_path(poly,dim=3), "\nInvalid polygon." )
     assert( is_finite(eps) && (eps>=0), "\nThe tolerance should be a non-negative value." )
     let(
@@ -718,16 +731,17 @@ function plane_offset(plane) =
 // Returns [POINT, U] if line intersects plane at one point, where U is zero at line[0] and 1 at line[1]
 // Returns [LINE, undef] if the line is on the plane.
 // Returns undef if line is parallel to, but not on the given plane.
-function _general_plane_line_intersection(plane, line, eps=EPSILON) =
+function _general_plane_line_intersection(plane, line, eps=_EPSILON) =
     let(
-        a = plane*[each line[0],-1],         //  evaluation of the plane expression at line[0]
-        b = plane*[each(line[1]-line[0]),0]  // difference between the plane expression evaluation at line[1] and at line[0]
+        normal=point3d(plane),
+        direction=line[1]-line[0],
+        a=plane*[each line[0],-1],
+        b=normal*direction,
+        nrm=norm(normal)
     )
-    approx(b,0,eps)                          // is  (line[1]-line[0]) "parallel" to the plane ?
-      ? approx(a,0,eps)                      // is line[0] on the plane ?
-        ? [line,undef]                       // line is on the plane
-        : undef                              // line is parallel but not on the plane
-      : [ line[0]-a/b*(line[1]-line[0]), -a/b ];
+    abs(b)<=eps*nrm*norm(direction)
+      ? (abs(a)<=eps*nrm ? [line,undef] : undef)
+      : [line[0]-a/b*direction,-a/b];
 
 
 /// Internal Function: normalize_plane()
@@ -756,8 +770,8 @@ function _normalize_plane(plane) =
 //   plane = The [A,B,C,D] values for the equation of the plane.
 //   line = A list of two distinct 3D points that are on the line.
 //   bounded = If false, the line is considered unbounded.  If true, it is treated as a bounded line segment.  If given as `[true, false]` or `[false, true]`, the boundedness of the points are specified individually, allowing the line to be treated as a half-bounded ray.  Default: false (unbounded)
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function plane_line_intersection(plane, line, bounded=false, eps=EPSILON) =
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function plane_line_intersection(plane, line, bounded=false, eps=_EPSILON) =
     assert( is_finite(eps) && eps>=0, "\nThe tolerance should be a positive number." )
     assert(_valid_plane(plane,eps=eps) && _valid_line(line,dim=3,eps=eps), "\nInvalid plane and/or 3d line.")
     assert(is_bool(bounded) || is_bool_list(bounded,2), "\nInvalid bound condition.")
@@ -783,7 +797,7 @@ function plane_line_intersection(plane, line, bounded=false, eps=EPSILON) =
 //   Compute the point that is the intersection of the three planes, or the line intersection of two planes.
 //   If you give three planes the intersection is returned as a point.  If you give two planes the intersection
 //   is returned as a list of two points on the line of intersection.  If any two input planes are parallel
-//   or coincident then returns undef.
+//   or coincident, or three planes do not have a unique intersection point, returns undef.
 // Arguments:
 //   plane1 = The [A,B,C,D] coefficients for the first plane equation `Ax+By+Cz=D`.
 //   plane2 = The [A,B,C,D] coefficients for the second plane equation `Ax+By+Cz=D`.
@@ -796,7 +810,8 @@ function plane_intersection(plane1,plane2,plane3) =
             matrix = [for(p=[plane1,plane2,plane3]) point3d(p)],
             rhs = [for(p=[plane1,plane2,plane3]) p[3]]
         )
-        linear_solve(matrix,rhs)
+        let(result=linear_solve(matrix,rhs))
+        result==[] ? undef : result
       : let( normal = cross(plane_normal(plane1), plane_normal(plane2)) )
         approx(norm(normal),0) ? undef :
         let(
@@ -838,8 +853,8 @@ function plane_line_angle(plane, line) =
 // Usage:
 //   pts = plane_closest_point(plane, points);
 // Description:
-//   Given a plane definition `[A,B,C,D]`, where `Ax+By+Cz=D`, and a list of 2d or
-//   3d points, return the closest 3D orthogonal projection of the points on the plane.
+//   Given a plane definition `[A,B,C,D]`, where `Ax+By+Cz=D`, and a list of 3D
+//   points, return the closest 3D orthogonal projection of the points on the plane.
 //   In other words, for every point given, returns the closest point to it on the plane.
 //   If points is a single point then returns a single point result.  
 // Arguments:
@@ -910,14 +925,14 @@ function _pointlist_greatest_distance(points,plane) =
 // Description:
 //   Returns true if the given 3D points are on the given plane.
 // Arguments:
-//   plane = The plane to test the points on.
 //   points = The list of 3D points to test.
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function are_points_on_plane(points, plane, eps=EPSILON) =
+//   plane = The plane to test the points on.
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function are_points_on_plane(points, plane, eps=_EPSILON) =
     assert( _valid_plane(plane), "\nInvalid plane." )
     assert( is_matrix(points,undef,3) && len(points)>0, "\nInvalid pointlist." ) // using is_matrix it accepts len(points)==1
     assert( is_finite(eps) && eps>=0, "\nThe tolerance should be a positive number." )
-    _pointlist_greatest_distance(points,plane) < eps;
+    _pointlist_greatest_distance(points,plane) <= eps;
 
 
 /// Internal Function: is_point_above_plane()
@@ -933,24 +948,24 @@ function are_points_on_plane(points, plane, eps=EPSILON) =
 ///   plane = The [A,B,C,D] coefficients for the first plane equation `Ax+By+Cz=D`.
 ///   point = The 3D point to test.
 function _is_point_above_plane(plane, point) =
-    point_plane_distance(plane, point) > EPSILON;
+    point_plane_distance(plane, point) > _EPSILON;
 
 
 // Module: show_plane()
 // Synopsis: Display (part of) a plane
 // SynTags: Geom
-// Topics: Planes
+// Topics: Planes, Debugging
 // Usage:
 //   show_plane(plane, size, [offset]) [ATTACHMENTS];
 // Description:
 //   Display a rectangular portion of the specified plane for debugging or visualization purposes.
 //   The size parameter specifies the size of the plane when projected along the coordinate axis that is closest to
-//   the plane's normal vector.  The offset parameter shifts the plane location perpendicular to the normal vector.
-//   This object is a non-manifold VNF (it has edges) so it will not render.
+//   the plane's normal vector. The offset shifts the rectangle in that coordinate projection
+//   before lifting it onto the same plane.  This object is a non-manifold VNF (it has edges) so it will not render.
 // Arguments:
 //   plane = Plane to display
 //   size = scalar or 2-vector size parameter
-//   offset = scalar of 2-vector offset
+//   offset = Scalar or 2-vector offset in the selected coordinate projection. A scalar offsets its first coordinate. Default: 0
 // Example(3D):
 //   sphere(r=15,$fn=48);
 //   plane = plane_from_normal([2,-3,9],[4,-5,12]);
@@ -1028,14 +1043,15 @@ module show_plane(plane, size, offset=0)
 //   color("black") stroke(line, endcaps="arrow2", width=0.5);
 //   isects = circle_line_intersection(r=r, cp=cp, line=line);
 //   color("#f44") move_copies(isects) circle(d=1);
-function circle_line_intersection(r, cp, line, bounded=false, d, eps=EPSILON) =
+function circle_line_intersection(r, cp, line, bounded=false, _named, d, eps=_EPSILON) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
   assert(_valid_line(line,2), "\nInvalid 2d line.")
   assert(is_vector(cp,2), "\nCircle center must be a 2-vector")
   _circle_or_sphere_line_intersection(r, cp, line, bounded, d, eps);
 
 
 
-function _circle_or_sphere_line_intersection(r, cp, line, bounded=false, d, eps=EPSILON) =
+function _circle_or_sphere_line_intersection(r, cp, line, bounded=false, d, eps=_EPSILON) =
   let(r=get_radius(r=r,d=d,dflt=undef))
   assert(is_num(r) && r>0, "\nRadius must be positive")
   assert(is_bool(bounded) || is_bool_list(bounded,2), "\nInvalid bound condition")
@@ -1065,13 +1081,13 @@ function _circle_or_sphere_line_intersection(r, cp, line, bounded=false, d, eps=
 // Description:
 //   Compute the intersection points of two circles.  Returns a list of the intersection points, which
 //   contains two points in the general case, one point for tangent circles, or returns an empty list
-//   if the circles do not intersect.
+//   if the circles do not intersect. Identical circles are not permitted.
 // Arguments:
 //   r1 = Radius of the first circle.
 //   cp1 = Centerpoint of the first circle.
 //   r2 = Radius of the second circle.
 //   cp2 = Centerpoint of the second circle.
-//   eps = Tolerance for detecting tangent circles.  Default: EPSILON
+//   eps = Tolerance for detecting tangent circles.  Default: 1e-9
 //   ---
 //   d1 = Diameter of the first circle.
 //   d2 = Diameter of the second circle.
@@ -1107,12 +1123,17 @@ function _circle_or_sphere_line_intersection(r, cp, line, bounded=false, d, eps=
 //   move(cp1) stroke(circle(r=r1), width=0.2, closed=true);
 //   move(cp2) stroke(circle(r=r2), width=0.2, closed=true);
 //   color("red") move_copies(pts) circle(r=.3);
-function circle_circle_intersection(r1, cp1, r2, cp2, eps=EPSILON, d1, d2) =
+function circle_circle_intersection(r1, cp1, r2, cp2, eps=_EPSILON, _named, d1, d2) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 5 are accepted)") :
     assert( is_path([cp1,cp2],dim=2), "\nInvalid center point(s)." )
     let(
         r1 = get_radius(r1=r1,d1=d1),
         r2 = get_radius(r1=r2,d1=d2),
-        d = norm(cp2-cp1),
+        d = norm(cp2-cp1)
+    )
+    assert(!approx(d,0,eps) || !approx(r1,r2,eps), "circles are identical")
+    approx(d,0,eps) ? [] :
+    let(
         a = (cp2-cp1)/d,
         b = [-a.y,a.x],
         L = (r1^2-r2^2+d^2)/2/d,
@@ -1199,14 +1220,15 @@ function circle_circle_intersection(r1, cp1, r2, cp2, eps=EPSILON, d1, d2) =
 //       ci = circle_2tangents(5, crn[0], crn[1], crn[2]);
 //       move(ci[0]) cyl(h=10,r=5,orient=ci[1]);
 //   }
-function circle_2tangents(r, pt1, pt2, pt3, tangents=false, d) =
+function circle_2tangents(r, pt1, pt2, pt3, _named, tangents=false, d) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     let(r = get_radius(r=r, d=d, dflt=undef))
     assert(r!=undef, "\nMust specify either r or d.")
     assert( ( is_path(pt1) && len(pt1)==3 && is_undef(pt2) && is_undef(pt3))
             || (is_matrix([pt1,pt2,pt3]) && (len(pt1)==2 || len(pt1)==3) ),
             str("\nInvalid input points. pt1=",pt1,", pt2=",pt2,", pt3=",pt3))
     is_undef(pt2)
-    ? circle_2tangents(r, pt1[0], pt1[1], pt1[2], tangents=tangents)
+    ? circle_2tangents(r=r, pt1=pt1[0], pt2=pt1[1], pt3=pt1[2], tangents=tangents)
     : is_collinear(pt1, pt2, pt3)? undef :
         let(
             v1 = unit(pt1 - pt2),
@@ -1258,7 +1280,7 @@ function circle_3points(pt1, pt2, pt3) =
       : assert( is_vector(pt1) && is_vector(pt2) && is_vector(pt3)
                 && max(len(pt1),len(pt2),len(pt3))<=3 && min(len(pt1),len(pt2),len(pt3))>=2,
                 "\nInvalid point(s)." )
-        is_collinear(pt1,pt2,pt3)? [undef,undef,undef] :
+        is_collinear(point3d(pt1),point3d(pt2),point3d(pt3))? [undef,undef,undef] :
         let(
             v  = [ point3d(pt1), point3d(pt2), point3d(pt3) ], // triangle vertices
             ed = [for(i=[0:2]) v[(i+1)%3]-v[i] ],    // triangle edge vectors
@@ -1287,7 +1309,8 @@ function circle_3points(pt1, pt2, pt3) =
 //   tangents = circle_point_tangents(r|d=, cp, pt);
 // Description:
 //   Given a 2d circle and a 2d point outside that circle, finds the 2d tangent point(s) on the circle for a
-//   line passing through the point.  Returns a list of zero or more 2D tangent points.
+//   line passing through the point.  Returns a list of zero or more 2D tangent points.  When two tangents
+//   exist the first point is the one that is right of the circle center as viewed from `pt`.  
 // Arguments:
 //   r = Radius of the circle.
 //   cp = The coordinates of the 2d circle centerpoint.
@@ -1297,21 +1320,22 @@ function circle_3points(pt1, pt2, pt3) =
 // Example(2D):
 //   cp = [-10,-10];  r = 30;  pt = [30,10];
 //   tanpts = circle_point_tangents(r=r, cp=cp, pt=pt);
-//   color("yellow") translate(cp) circle(r=r);
-//   color("cyan") for(tp=tanpts) {stroke([tp,pt]); stroke([tp,cp]);}
-//   color("red") move_copies(tanpts) circle(d=3,$fn=12);
-//   color("blue") move_copies([cp,pt]) circle(d=3,$fn=12);
-function circle_point_tangents(r, cp, pt, d) =
+//   move(cp) circle(r=r);
+//   recolor("cyan") for(tp=tanpts) stroke([cp,tp,pt]);
+//   recolor("red") move_copies(tanpts) circle(d=3,$fn=12);
+//   recolor("blue") move_copies([cp,pt]) circle(d=3,$fn=12);
+function circle_point_tangents(r, cp, pt, _named, d) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(is_finite(r) || is_finite(d), "\nInvalid radius or diameter." )
     assert(is_path([cp, pt],dim=2), "\nInvalid center point or external point.")
     let(
         r = get_radius(r=r, d=d, dflt=1),
         delta = pt - cp,
-        dist = norm(delta),
-        baseang = atan2(delta.y,delta.x)
+        dist = norm(delta)
     ) dist < r? [] :
     approx(dist,r)? [pt] :
     let(
+        baseang = atan2(delta.y,delta.x),
         relang = acos(r/dist),
         angs = [baseang + relang, baseang - relang]
     ) [for (ang=angs) cp + r*[cos(ang),sin(ang)]];
@@ -1377,7 +1401,8 @@ function circle_point_tangents(r, cp, pt, d) =
 //   move(cp1) stroke(circle(r=r1), width=0.2, closed=true);
 //   move(cp2) stroke(circle(r=r2), width=0.2, closed=true);
 //   echo(pts);   // Returns []
-function circle_circle_tangents(r1, cp1, r2, cp2, d1, d2) =
+function circle_circle_tangents(r1, cp1, r2, cp2, _named, d1, d2) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     assert( is_path([cp1,cp2],dim=2), "\nInvalid center point(s)." )
     let(
         r1 = get_radius(r1=r1,d1=d1),
@@ -1414,13 +1439,13 @@ function circle_circle_tangents(r1, cp1, r2, cp2, d1, d2) =
 ///   to be the point farthest off the line.  The points do not necessarily having the
 ///   same winding direction as the polygon so they cannot be used to determine the
 ///   winding direction or the direction of the normal.  
-///   If all points are collinear returns [] when `error=true` or an error otherwise .
+///   If all points are collinear, raises an error when error=true; otherwise returns [].
 /// Arguments:
 ///   points = List of input points.
 ///   error = Defines the behaviour for collinear input points. When `true`, produces an error, otherwise returns []. Default: `true`.
-///   eps = Tolerance for collinearity test. Default: EPSILON.
-function _noncollinear_triple(points,error=true,eps=EPSILON) =
-    assert( is_path(points), "\nInvalid input points." )
+///   eps = Tolerance for collinearity test. Default: 1e-9.
+function _noncollinear_triple(points,error=true,eps=_EPSILON) =
+    assert( is_path(points,undef), "\nInvalid input points." )
     assert( is_finite(eps) && (eps>=0), "The tolerance should be a non-negative value." )
     len(points)<3 ? [] :
     let(
@@ -1435,7 +1460,7 @@ function _noncollinear_triple(points,error=true,eps=EPSILON) =
         n = (pb-pa)/nrm,
         distlist = [for(i=[0:len(points)-1]) _dist2line(points[i]-pa, n)]
     )
-    max(distlist) < eps*nrm ?
+    max(distlist) <= eps*nrm ?
         assert(!error, "\nCannot find three noncollinear points in pointlist.") [] :
     [0, b, max_index(distlist)];
 
@@ -1468,7 +1493,8 @@ function _noncollinear_triple(points,error=true,eps=EPSILON) =
 //   color("cyan") stroke(line);
 //   move(cp) sphere(r=r, $fn=72);
 //   color("red") move_copies(isects) sphere(d=3, $fn=12);
-function sphere_line_intersection(r, cp, line, bounded=false, d, eps=EPSILON) =
+function sphere_line_intersection(r, cp, line, bounded=false, _named, d, eps=_EPSILON) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
   assert(_valid_line(line,3), "\nInvalid 3d line.")
   assert(is_vector(cp,3), "\nSphere center must be a 3-vector")
   _circle_or_sphere_line_intersection(r, cp, line, bounded, d, eps);
@@ -1543,7 +1569,7 @@ function polygon_area(poly, signed=false) =
 //   linear_extrude(height=0.01) polygon(path);
 //   cp = centroid(path);
 //   color("red") move(cp) sphere(d=2);
-function centroid(object,eps=EPSILON) =
+function centroid(object,eps=_EPSILON) =
     assert(is_finite(eps) && (eps>=0), "\nThe tolerance should a non-negative value." )
     is_vnf(object) ? _vnf_centroid(object,eps)
   : is_path(object,[2,3]) ? _polygon_centroid(object,eps)
@@ -1553,7 +1579,7 @@ function centroid(object,eps=EPSILON) =
 
 /// Internal Function: _region_centroid()
 /// Compute centroid of region
-function _region_centroid(region,eps=EPSILON) =
+function _region_centroid(region,eps=_EPSILON) =
    let(
        region=force_region(region),
        parts = region_parts(region),
@@ -1578,13 +1604,17 @@ function _region_centroid(region,eps=EPSILON) =
 ///   polygons or an error is produced.
 /// Arguments:
 ///   poly = Points of the polygon from which the centroid is calculated.
-///   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
-function _polygon_centroid(poly, eps=EPSILON) =
+///   eps = Tolerance in geometric comparisons.  Default: 1e-9
+function _polygon_centroid(poly, eps=_EPSILON) =
     assert( is_path(poly,dim=[2,3]), "\nThe input must be a 2D or 3D polygon." )
+    assert(len(poly)>=3, "\nThe polygon must contain at least three points.")
     let(
         n = len(poly[0])==2 ? 1 :
-            let( plane = plane_from_points(poly, check_coplanar=true))
-            assert(!is_undef(plane), "\nThe polygon must be planar." )
+            let( plane = plane_from_points(poly, check_coplanar=true, eps=eps))
+            assert(!is_undef(plane),
+                   is_undef(plane) && _noncollinear_triple(poly,error=false,eps=eps)==[]
+                     ? "\nThe polygon has zero area; its points are collinear or coincident."
+                     : "\nThe polygon must be planar.")
             plane_normal(plane),
         v0 = poly[0] ,
         val = sum([
@@ -1596,7 +1626,7 @@ function _polygon_centroid(poly, eps=EPSILON) =
             ) [ area, (v0+v1+v2)*area ]
         ])
     )
-    assert(!approx(val[0],0, eps), "\nThe polygon is self-intersecting or its points are collinear.")
+    assert(!approx(val[0],0, eps), "\nThe polygon has zero signed area; it is degenerate or self-intersecting.")
     val[1]/val[0]/3;
 
 
@@ -1680,7 +1710,7 @@ function polygon_normal(poly) =
 //   point = The 2D point to check
 //   poly = The list of 2D points forming the perimeter of the polygon.
 //   nonzero = The rule to use: true for "Nonzero" rule and false for "Even-Odd". Default: false (Even-Odd)
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
 // Example(2D): With nonzero set to false (the default), we get this result. Green dots are inside the polygon and red are outside:
 //   a=20*2/3;
 //   b=30*2/3;
@@ -1723,7 +1753,7 @@ function _point_above_below_segment(point, edge) =
       : (edge[1].y <= 0 && cross(edge[0], edge[1]-edge[0]) < 0) ? -1 : 0;
 
 
-function point_in_polygon(point, poly, nonzero=false, eps=EPSILON) =
+function point_in_polygon(point, poly, nonzero=false, eps=_EPSILON) =
     // Original algorithms from http://geomalgorithms.com/a03-_inclusion.html
     assert( is_vector(point,2) && is_path(poly,dim=2) && len(poly)>2,
             "\nThe point and polygon should be in 2D. The polygon should have more that 2 points." )
@@ -1781,28 +1811,29 @@ function point_in_polygon(point, poly, nonzero=false, eps=EPSILON) =
 // Topics: Geometry, Polygons, Lines, Intersection
 // See Also: polygon_area(), centroid(), polygon_normal(), point_in_polygon(), polygon_line_intersection()
 // Usage:
-//   pt = polygon_line_intersection(poly, line, [bounded], [nonzero], [eps]);
+//   pt_or_segments = polygon_line_intersection(poly, line, [bounded], [nonzero], [eps]);
 // Description:
-//   Takes a possibly bounded line, and a 2D or 3D planar polygon, and finds their intersection.  Note the polygon is
-//   treated as its boundary and interior, so the intersection may include both points and line segments.  
-//   If the line does not intersect the polygon then returns `undef`.  
-//   In 3D if the line is not on the plane of the polygon but intersects it then you get a single intersection point.
-//   Otherwise the polygon and line are in the same plane, or when your input is 2D, you get a list of segments and 
-//   single point lists.  Use `is_vector` to distinguish these two cases.
+//   Takes a possibly bounded line, and a 2D or 3D planar polygon, and finds their intersection.  The polygon is
+//   treated as its boundary and interior, so the intersection may include both points and line segments.
+//   Returns:
+//     * If the line does not intersect the polygon: `undef`.
+//     * In 3D if the line is not coplanar with the polygon but intersects it: the intersection point as a 3-vector, `[x,y,z]`.
+//     * In the 2D case or the 3D case when the line is coplanar with the polygon: list of segments or degenerate single point "segments".
 //   .
-//   In the 2D case, a common result is a list containing a single segment, which lists the two intersection points
-//   with the boundary of the polygon.
-//   When single points are in the intersection (the line just touches a polygon corner) they appear on the segment
-//   list as lists of a single point
-//   (like single point segments) so a single point intersection in 2D has the form `[[[x,y,z]]]` as compared
-//   to a single point intersection in 3D, which has the form `[x,y,z]`.  You can identify whether an entry in the
-//   segment list is a true segment by checking its length, which is 2 for a segment and 1 for a point.  
+//   In 3D, you can distinguish output cases using {{is_vector()}}.  When run on the output it returns `true` when the output is a single
+//   intersection point from a non-coplanar line.
+//   .
+//   In the 2D or coplanar case, the result is a **list** of segments, so the common case of a single segment will be a
+//   singleton list of the form `[[p1,p2]]`.  A single point appears on the segment list as a degenerate segment or the form `[p]`,
+//   so this means in 3D a single point will appears as `[[[x,y,z]]]` in the coplanar case.  This makes it possible to distinguish
+//   the coplanar and non-coplanar cases.  An intersection featuring two segments and a point could look like `[[p1,p2], [q], [r1,r2]]`.
+//   To determine if an entry in the segment list is a true segment, check its length, which is 2 for a segment and 1 for a point. 
 // Arguments:
 //   poly = The 3D planar polygon to find the intersection with.
 //   line = A list of two distinct 3D points on the line.
 //   bounded = If false, the line is considered unbounded.  If true, it is treated as a bounded line segment.  If given as `[true, false]` or `[false, true]`, the boundedness of the points are specified individually, allowing the line to be treated as a half-bounded ray.  Default: false (unbounded)
-//   nonzero = set to true to use the nonzero rule for determining it points are in a polygon.  See point_in_polygon.  Default: false.
-//   eps = Tolerance in geometric comparisons.  Default: `EPSILON` (1e-9)
+//   nonzero = set to true to use the nonzero rule for determining it points are in a polygon.  See {{point_in_polygon()}}.  Default: false.
+//   eps = Tolerance in geometric comparisons.  Default: 1e-9
 // Example(3D): The line intersects the 3d hexagon in a single point. 
 //   hex = zrot(140,p=rot([-45,40,20],p=path3d(hexagon(r=15))));
 //   line = [[5,0,-13],[-3,-5,13]];
@@ -1906,22 +1937,27 @@ function point_in_polygon(point, poly, nonzero=false, eps=EPSILON) =
 //          move(part[0]) circle(r=1,$fn=12);
 //        else
 //          stroke(part);
-function polygon_line_intersection(poly, line, bounded=false, nonzero=false, eps=EPSILON) =
+function polygon_line_intersection(poly, line, bounded=false, nonzero=false, eps=_EPSILON) =
     assert( is_finite(eps) && eps>=0, "\nThe tolerance should be a positive number." )
     assert(is_path(poly,dim=[2,3]), "\nInvalid polygon." )
     assert(is_bool(bounded) || is_bool_list(bounded,2), "\nInvalid bound condition.")
     assert(_valid_line(line,dim=len(poly[0]),eps=eps), "\nLine invalid or does not match polygon dimension." )
     let(
         bounded = force_list(bounded,2),
-        poly = deduplicate(poly)
+        poly = deduplicate(poly,eps=eps)
     )
     len(poly[0])==2 ?  // planar case
        let( 
             linevec = unit(line[1] - line[0]),
-            bound = 100*max(v_abs(flatten(pointlist_bounds(poly)))),
-            boundedline = [line[0] + (bounded[0]? 0 : -bound) * linevec,
-                           line[1] + (bounded[1]? 0 :  bound) * linevec],
-            parts = split_region_at_region_crossings(boundedline, [poly], closed1=false)[0][0],
+             projections=[for(pt=poly) (pt-line[0])*linevec],
+             margin=max(1, max(projections)-min(projections)),
+             lo=bounded[0] ? 0 : min(projections)-margin,
+             hi=bounded[1] ? norm(line[1]-line[0]) : max(projections)+margin
+        )
+        hi<lo ? undef :
+        let(
+             boundedline=[line[0]+lo*linevec,line[0]+hi*linevec],
+             parts=split_region_at_region_crossings(boundedline,[poly],closed1=false,eps=eps)[0][0],
             inside = [
                       if(point_in_polygon(parts[0][0], poly, nonzero=nonzero, eps=eps) == 0)
                          [parts[0][0]],   // Add starting point if it is on the polygon
@@ -1934,7 +1970,7 @@ function polygon_line_intersection(poly, line, bounded=false, nonzero=false, eps
         )
         (len(inside)==0 ? undef : _merge_segments(inside, [inside[0]], eps))
     : // 3d case
-       let(indices = _noncollinear_triple(poly))
+       let(indices = _noncollinear_triple(poly,error=false,eps=eps))
        indices==[] ? undef :   // Polygon is collinear
        let(
            plane = plane3pt(poly[indices[0]], poly[indices[1]], poly[indices[2]]),
@@ -2000,7 +2036,7 @@ function _merge_segments(insegs,outsegs, eps, i=1) =
 //   poly = Array of the polygon vertices.
 //   ind = If given, a list of indices indexing the vertices of the polygon in `poly`.  Default: use all the points of poly
 //   error = If false, returns `undef` when the polygon cannot be triangulated; otherwise, issues an assert error. Default: true.
-//   eps = A maximum tolerance in geometrical tests. Default: EPSILON
+//   eps = A maximum tolerance in geometrical tests. Default: 1e-9
 // Example(2D,NoAxes): a simple polygon; see from above
 //   poly = star(id=10, od=15,n=11);
 //   tris =  polygon_triangulate(poly);
@@ -2037,7 +2073,7 @@ function _merge_segments(insegs,outsegs, eps, i=1) =
 //   vnf_tri = [vnf[0], [for(face=vnf[1]) each polygon_triangulate(vnf[0], face) ] ];
 //   color("blue")
 //   vnf_wireframe(vnf_tri, width=.15);
-function polygon_triangulate(poly, ind, error=true, eps=EPSILON) =
+function polygon_triangulate(poly, ind, error=true, eps=_EPSILON) =
     assert(is_path(poly) && len(poly)>=3, "\nPolygon `poly` should be a list of at least three 2d or 3d points")
     assert(is_undef(ind) || (is_vector(ind) && min(ind)>=0 && max(ind)<len(poly) ),
            "Improper or out of bounds list of indices")
@@ -2056,7 +2092,7 @@ function polygon_triangulate(poly, ind, error=true, eps=EPSILON) =
       : len(poly[ind[0]]) == 3 
           ? // find a representation of the polygon as a 2d polygon by projecting it on its own plane
             let( 
-                ind = deduplicate_indexed(poly, ind, eps) 
+                ind = deduplicate_indexed(poly, ind, closed=true, eps=eps) 
             )
             len(ind)<3 ? [] :
             let(
@@ -2086,9 +2122,10 @@ function polygon_triangulate(poly, ind, error=true, eps=EPSILON) =
 // implements a modified version of ear cut method for non-twisted polygons
 // the polygons accepted by this function are those decomposable in simple
 // CW polygons.
-function _triangulate(poly, ind,  error, eps=EPSILON, tris=[]) =
+function _triangulate(poly, ind,  error, eps=_EPSILON, tris=[]) =
     len(ind)==3 
-    ?   _degenerate_tri(select(poly,ind),eps) 
+    ?   (_degenerate_tri(select(poly,ind),eps)
+             || abs(cross(poly[ind[1]]-poly[ind[0]],poly[ind[2]]-poly[ind[0]]))<=2*eps)
         ?   tris // if last 3 pts perform a degenerate triangle, ignore it
         :   concat(tris,[ind]) // otherwise, include it
     :   let( ear = _get_ear(poly,ind,eps) )
@@ -2237,7 +2274,7 @@ function reverse_polygon(poly) =
 // Topics: Geometry, Polygons
 // See Also: reindex_polygon(), align_polygon(), are_polygons_equal()
 // Usage:
-//   newpoly = reindex_polygon(reference, poly);
+//   newpoly = reindex_polygon(reference, poly, [return_error=]);
 // Description:
 //   Rotates and possibly reverses the point order of a 2d or 3d polygon path to optimize its pairwise point
 //   association with a reference polygon.  The two polygons must have the same number of vertices and be the same dimension.
@@ -2250,6 +2287,8 @@ function reverse_polygon(poly) =
 // Arguments:
 //   reference = reference polygon path
 //   poly = input polygon to reindex
+//   ---
+//   return_error = Return [reindexed_polygon, error], where error is the sum of paired vertex distances. Default: false
 // Example(2D):  The red dots show the 0th entry in the two input path lists.  Note that the red dots are not near each other.  The blue dot shows the 0th entry in the output polygon
 //   pent = subdivide_path([for(i=[0:4])[sin(72*i),cos(72*i)]],30);
 //   circ = circle($fn=30,r=2.2);
@@ -2264,7 +2303,8 @@ function reverse_polygon(poly) =
 //   move_copies(concat(circ,pent)) circle(r=.1,$fn=32);
 //   color("red") move_copies([pent[0],circ[0]]) circle(r=.1,$fn=32);
 //   color("blue") translate(reindexed[0])circle(r=.1,$fn=32);
-function reindex_polygon(reference, poly, return_error=false) =
+function reindex_polygon(reference, poly, _named, return_error=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(reference=force_path(reference,"reference"),
         poly=force_path(poly,"poly"))
     assert(is_path(reference) && is_path(poly,dim=len(reference[0])),
@@ -2293,7 +2333,7 @@ function reindex_polygon(reference, poly, return_error=false) =
 // Topics: Geometry, Polygons
 // See Also: reindex_polygon(), align_polygon(), are_polygons_equal()
 // Usage:
-//   newpoly = align_polygon(reference, poly, [angles], [cp], [tran], [return_ind]);
+//   newpoly = align_polygon(reference, poly, [angles], [cp], [trans=], [return_ind=]);
 // Description:
 //   Find the best alignment of a specified 2D polygon with a reference 2D polygon over a set of
 //   transformations.  You can specify a list or range of angles and a centerpoint or you can
@@ -2307,7 +2347,7 @@ function reindex_polygon(reference, poly, return_error=false) =
 //   angles = list or range of angles to test
 //   cp = centerpoint for rotations
 //   ---
-//   tran = list of 2D transformation matrices to optimize over
+//   trans = list of 2D transformation matrices to optimize over
 //   return_ind = if true, return the best angle (if you specified angles) or the index into tran otherwise of best alignment
 // Example(2D): Rotating the poorly aligned light gray triangle by 105 degrees produces the best alignment, shown in blue:
 //   ellipse = yscale(3,circle(r=10, $fn=32));
@@ -2325,7 +2365,8 @@ function reindex_polygon(reference, poly, return_error=false) =
 //   color("white")stroke(tri,width=.5,closed=true);
 //   stroke(ellipse, width=.5, closed=true);
 //   color("blue")stroke(aligned,width=.5,closed=true);
-function align_polygon(reference, poly, angles, cp, trans, return_ind=false) =
+function align_polygon(reference, poly, angles, cp, _named, trans, return_ind=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     let(reference=force_path(reference,"reference"),
         poly=force_path(poly,"poly"))
     assert(is_undef(trans) || (is_undef(angles) && is_undef(cp)), "\nCannot give both angles/cp and trans as input.")
@@ -2349,7 +2390,7 @@ function align_polygon(reference, poly, angles, cp, trans, return_ind=false) =
         ],
         scores = column(alignments,1),
         minscore = min(scores),
-        minind = [for(i=idx(scores)) if (scores[i]<minscore+EPSILON) i],
+        minind = [for(i=idx(scores)) if (scores[i]<minscore+_EPSILON) i],
         dummy = is_def(angles) ? echo(best_angles = select(list(angles), minind)):0,
         best = minind[0]
     )
@@ -2375,7 +2416,7 @@ function align_polygon(reference, poly, angles, cp, trans, return_ind=false) =
 //                   rot(360/5, p=pentagon(r=4))); // returns true
 //    are_polygons_equal(pentagon(r=4),
 //                   rot(90, p=pentagon(r=4)));    // returns false
-function are_polygons_equal(poly1, poly2, eps=EPSILON) =
+function are_polygons_equal(poly1, poly2, eps=_EPSILON) =
     let(
         poly1 = list_unwrap(poly1),
         poly2 = list_unwrap(poly2),
@@ -2387,7 +2428,7 @@ function are_polygons_equal(poly1, poly2, eps=EPSILON) =
     [for (i=maybes) if (_are_polygons_equal(poly1, poly2, eps, i)) 1] != [];
 
 function _are_polygons_equal(poly1, poly2, eps, st) =
-    max([for(d=poly1-select(poly2,st,st-1)) d*d])<eps*eps;
+    max([for(d=poly1-select(poly2,st,st-1)) d*d])<=eps*eps;
 
 
 /// Function: _is_polygon_in_list()
@@ -2423,6 +2464,8 @@ function ___is_polygon_in_list(poly, polys, i) =
 // Usage:
 //   face_list_or_index_list = hull(points);
 // Description:
+//   This is documentation for the BOSL2 function form of `hull()`.  [Click Here for documentation for the builtin module.](https://github.com/BelfrySCAD/BelfrySCAD/wiki/Language-Other-Modules#hull)
+//   .
 //   Takes a list of 2D or 3D points (but not both in the same list) and returns either the list of
 //   indexes into `points` that forms the 2D convex hull perimeter path, or the list of faces that
 //   form the 3d convex hull surface.  Each face is a list of indexes into `points`.  If the input
@@ -2463,7 +2506,7 @@ module hull_points(points, fast=false) {
     no_children($children);
     check = assert(is_path(points))
             assert(len(points)>=3, "\nPoint list must contain 3 points");
-    attachable(){
+    attachable(no_children=true){
       if (len(points[0])==2)
          hull() polygon(points=points);
       else if (len(points)==3)
@@ -2485,7 +2528,6 @@ module hull_points(points, fast=false) {
           else polyhedron(points=points, faces=faces);
         }
       }
-      union();
     }
 }
 
@@ -2497,8 +2539,8 @@ function _backtracking(i,points,h,t,m,all) =
 
 // clockwise check (2d)
 function _is_cw(a,b,c,all) = 
-    all ? cross(a-c,b-c)<=EPSILON*norm(a-c)*norm(b-c) :
-    cross(a-c,b-c)<-EPSILON*norm(a-c)*norm(b-c);
+    all ? cross(a-c,b-c)<=_EPSILON*norm(a-c)*norm(b-c) :
+    cross(a-c,b-c)<-_EPSILON*norm(a-c)*norm(b-c);
 
 
 // Function: hull2d_path()
@@ -2624,7 +2666,7 @@ function hull3d_faces(points) =
 
 
 // Adds the remaining points one by one to the convex hull
-function _hull3d_iterative(points, triangles, planes, remaining, _i=0) = //let( EPSILON=1e-12 )
+function _hull3d_iterative(points, triangles, planes, remaining, _i=0) = //let( _EPSILON=1e-12 )
     _i >= len(remaining) ? triangles : 
     let (
         // pick a point
@@ -2632,7 +2674,7 @@ function _hull3d_iterative(points, triangles, planes, remaining, _i=0) = //let( 
         // evaluate the triangle plane equations at point i
         planeq_val = planes*[each points[i], -1],
         // find the triangles that are in conflict with the point (point not inside)
-        conflicts = [for (i = [0:1:len(planeq_val)-1]) if (planeq_val[i]>EPSILON) i ],
+        conflicts = [for (i = [0:1:len(planeq_val)-1]) if (planeq_val[i]>_EPSILON) i ],
         // collect the halfedges of all triangles that are in conflict 
         halfedges = [ 
             for(c = conflicts, i = [0:2])
@@ -2645,12 +2687,12 @@ function _hull3d_iterative(points, triangles, planes, remaining, _i=0) = //let( 
         // add tria2add and remove conflict triangles
         new_triangles = 
             concat( tri2add,
-                    [ for (i = [0:1:len(planes)-1]) if (planeq_val[i]<=EPSILON) triangles[i] ] 
+                    [ for (i = [0:1:len(planes)-1]) if (planeq_val[i]<=_EPSILON) triangles[i] ] 
                   ),
         // add the plane equations of new added triangles and remove the plane equations of the conflict ones
         new_planes = 
             [ for (t = tri2add) plane3pt_indexed(points, t[0], t[1], t[2]) ,
-              for (i = [0:1:len(planes)-1]) if (planeq_val[i]<=EPSILON) planes[i] ] 
+              for (i = [0:1:len(planes)-1]) if (planeq_val[i]<=_EPSILON) planes[i] ] 
     ) _hull3d_iterative(
         points,
         new_triangles,
@@ -2692,13 +2734,13 @@ function _find_first_noncoplanar(plane, points, i=0) =
 //   If the points are collinear or not coplanar an error may be generated.
 // Arguments:
 //   poly = Polygon to check.
-//   eps = Tolerance for the collinearity and coplanarity tests. Default: EPSILON.
+//   eps = Tolerance for the collinearity and coplanarity tests. Default: 1e-9.
 // Example:
 //   test1 = is_polygon_convex(circle(d=50));                                 // Returns: true
 //   test2 = is_polygon_convex(rot([50,120,30], p=path3d(circle(1,$fn=50)))); // Returns: true
 //   spiral = [for (i=[0:36]) let(a=-i*10) (10+i)*[cos(a),sin(a)]];
 //   test = is_polygon_convex(spiral);                                        // Returns: false
-function is_polygon_convex(poly,eps=EPSILON) =
+function is_polygon_convex(poly,eps=_EPSILON) =
     assert(is_path(poly), "\nThe input should be a 2D or 3D polygon." )
     let(
         lp = len(poly),
@@ -2741,7 +2783,7 @@ function is_polygon_convex(poly,eps=EPSILON) =
 // Arguments:
 //   points1 = first list of 2d or 3d points.
 //   points2 = second list of 2d or 3d points.
-//   eps = tolerance in distance evaluations. Default: EPSILON.
+//   eps = tolerance in distance evaluations. Default: 1e-9.
 // Example(2D):
 //    pts1 = move([-3,0], p=square(3,center=true));
 //    pts2 = rot(a=45, p=square(2,center=true));
@@ -2759,7 +2801,7 @@ function is_polygon_convex(poly,eps=EPSILON) =
 //    vnf_polyhedron(sphr2);
 //    echo(convex_distance(sphr1[0], sphr2[0])); // Returns: 0
 //    echo(convex_distance(sphr1[0], sphr3[0])); // Returns: 0.5
-function convex_distance(points1, points2, eps=EPSILON) =
+function convex_distance(points1, points2, eps=_EPSILON) =
     assert(is_matrix(points1) && is_matrix(points2,undef,len(points1[0])), 
            "\nThe input lists should be compatible consistent non empty lists of points.")
     assert(len(points1[0])==2 || len(points1[0])==3 ,
@@ -2773,7 +2815,7 @@ function convex_distance(points1, points2, eps=EPSILON) =
 // Finds the vector difference between the hulls of the two pointsets by the GJK algorithm
 // Based on:
 // http://www.dtecta.com/papers/jgt98convex.pdf
-function _GJK_distance(points1, points2, eps=EPSILON, lbd, d, simplex=[]) =
+function _GJK_distance(points1, points2, eps=_EPSILON, lbd, d, simplex=[]) =
     let( nrd = norm(d) ) // distance upper bound
     nrd<eps ? d :
     let(
@@ -2801,7 +2843,7 @@ function _GJK_distance(points1, points2, eps=EPSILON, lbd, d, simplex=[]) =
 // Arguments:
 //   points1 = first list of 2d or 3d points.
 //   points2 = second list of 2d or 3d points.
-//   eps - tolerance for the intersection tests. Default: EPSILON.
+//   eps - tolerance for the intersection tests. Default: 1e-9.
 // Example(2D):
 //    pts1 = move([-3,0], p=square(3,center=true));
 //    pts2 = rot(a=45, p=square(2,center=true));
@@ -2820,7 +2862,7 @@ function _GJK_distance(points1, points2, eps=EPSILON, lbd, d, simplex=[]) =
 //    echo(convex_collision(sphr1[0], sphr2[0])); // Returns: true
 //    echo(convex_collision(sphr1[0], sphr3[0])); // Returns: false
 //
-function convex_collision(points1, points2, eps=EPSILON) =
+function convex_collision(points1, points2, eps=_EPSILON) =
     assert(is_matrix(points1) && is_matrix(points2,undef,len(points1[0])), 
            "\nThe input lists should be compatible consistent non empty lists of points.")
     assert(len(points1[0])==2 || len(points1[0])==3 ,
@@ -2835,7 +2877,7 @@ function convex_collision(points1, points2, eps=EPSILON) =
 // http://uu.diva-portal.org/smash/get/diva2/FFULLTEXT01.pdf
 // or
 // http://www.dtecta.com/papers/jgt98convex.pdf
-function _GJK_collide(points1, points2, d, simplex, eps=EPSILON) =
+function _GJK_collide(points1, points2, d, simplex, eps=_EPSILON) =
     norm(d) < eps ? true :          // does collide
     let( v = _support_diff(points1,points2,-d) ) 
     v*d > eps*eps ? false : // no collision
@@ -2847,7 +2889,7 @@ function _GJK_collide(points1, points2, d, simplex, eps=EPSILON) =
 // given a simplex s, returns a pair:
 //  - the point of the s closest to the origin
 //  - the smallest sub-simplex of s that contains that point
-function _closest_simplex(s,eps=EPSILON) =
+function _closest_simplex(s,eps=_EPSILON) =
     len(s)==2 ? _closest_s1(s,eps) :
     len(s)==3 ? _closest_s2(s,eps) :
     len(s)==4 ? _closest_s3(s,eps) :
@@ -2855,7 +2897,7 @@ function _closest_simplex(s,eps=EPSILON) =
 
 
 // find the point of a 1-simplex closest to the origin
-function _closest_s1(s,eps=EPSILON) =
+function _closest_s1(s,eps=_EPSILON) =
     norm(s[1]-s[0])<=eps*(norm(s[0])+norm(s[1]))/2 ? [ s[0], [s[0]] ] :
     let(
         c = s[1]-s[0],
@@ -2867,7 +2909,7 @@ function _closest_s1(s,eps=EPSILON) =
 
 
 // find the point of a 2-simplex closest to the origin
-function _closest_s2(s, eps=EPSILON) =
+function _closest_s2(s, eps=_EPSILON) =
     // considering that s[2] was the last inserted vertex in s by GJK, 
     // the plane orthogonal to the triangle [ origin, s[0], s[1] ] that 
     // contains [s[0],s[1]] have the origin and s[2] on the same side;
@@ -2898,7 +2940,7 @@ function _closest_s2(s, eps=EPSILON) =
         
 
 // find the point of a 3-simplex closest to the origin
-function _closest_s3(s,eps=EPSILON) =
+function _closest_s3(s,eps=_EPSILON) =
     let( nr = cross(s[1]-s[0],s[2]-s[0]),
          sz = [ norm(s[0]-s[1]), norm(s[1]-s[2]), norm(s[2]-s[0]) ] )
     norm(nr)<=eps*pow(max(sz),2)
@@ -2953,7 +2995,8 @@ function _support_diff(p1,p2,d) =
 //   the centerpoint lies on the plane through the origin that is perpendicular to the axis.  It may be different
 //   than the centerpoint you used to construct the transformation.
 //   .
-//   If you set `long` to true then return the reversed rotation, with the angle in [180,360].
+//   If you set `long` to true, nonzero rotations use the reversed rotation, with the angle in [180,360].
+//   Identity rotations and pure translations still return angle zero.
 // Arguments:
 //   rotation = rigid transformation to decode
 //   long = if true return the "long way" around, with the angle in [180,360].  Default: false
@@ -2966,12 +3009,12 @@ function _support_diff(p1,p2,d) =
 //          // Returns: [33, [-1,0,0], [0,0,0], [-12,0,0]]
 //   info = rot_decode(translate([3,4,5]));
 //          // Returns: [0, [0,0,1], [0,0,0], [3,4,5]]
-function rot_decode(M,long=false) =
-    assert(is_matrix(M,4,4) && approx(M[3],[0,0,0,1]), "\nInput matrix must be a 4×4 matrix representing a 3d transformation.")
-    let(R = submatrix(M,[0:2],[0:2]))
+function rot_decode(rotation,long=false) =
+    assert(is_matrix(rotation,4,4) && approx(rotation[3],[0,0,0,1]), "\nInput matrix must be a 4×4 matrix representing a 3d transformation.")
+    let(R = submatrix(rotation,[0:2],[0:2]))
     assert(approx(det3(R),1) && approx(norm_fro(R * transpose(R)-ident(3)),0),"\nInput matrix is not a rotation.")
     let(
-        translation = [for(row=[0:2]) M[row][3]],   // translation vector
+        translation = [for(row=[0:2]) rotation[row][3]],   // translation vector
         largest  = max_index([R[0][0], R[1][1], R[2][2]]),
         axis_matrix = R + transpose(R) - (matrix_trace(R)-1)*ident(3),   // Each row is on the rotational axis
             // Construct quaternion q = c * [x sin(theta/2), y sin(theta/2), z sin(theta/2), cos(theta/2)]

@@ -11,9 +11,14 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Advanced Modeling
-// FileSummary: Operations on paths: length, resampling, tangents, splitting into subpaths
+// FileTitle: Paths
+// FileSummary: Length, resampling, tangents, and splitting into subpaths.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_PATHS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: paths.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 // Section: Utility Functions
 // Definitions:
@@ -39,7 +44,7 @@
 //   bool2 = is_path([[3,4]]);          // Returns false
 //   bool3 = is_path([[3,4],[4,5]],2);  // Returns true
 //   bool4 = is_path([[3,4,3],[5,4,5]],2);  // Returns false
-//   bool5 = is_path([[3,4,3],[5,4,5]],2);  // Returns false
+//   bool5 = is_path([[3,4,3],[5,4,5]],3);  // Returns true
 //   bool6 = is_path([[3,4,5],undef,[4,5,6]]);  // Returns false
 //   bool7 = is_path([[3,5],[undef,undef],[4,5]]);  // Returns false
 //   bool8 = is_path([[3,4],[5,6],[5,3]]);     // Returns true
@@ -135,32 +140,74 @@ function _path_select(path, s1, u1, s2, u2, closed=false) =
 
 
 // Function: path_merge_collinear()
-// Synopsis: Removes unnecessary points from a path.
+// Synopsis: Removes unnecessary collinear points from a path.
 // SynTags: Path
 // Topics: Paths, Regions
 // Description:
 //   Takes a {{path}} and removes unnecessary sequential collinear {{points}}.  When `closed=true` either of the path
 //   endpoints may be removed.  
 // Usage:
-//   path_merge_collinear(path, [eps])
+//   newpath = path_merge_collinear(path, [closed], [eps]);
 // Arguments:
 //   path = A path of any dimension or a 1-region
-//   closed = treat as closed polygon.  Default: false
-//   eps = Largest positional variance allowed.  Default: `EPSILON` (1-e9)
-function path_merge_collinear(path, closed, eps=EPSILON) =
+//   closed = treat as closed polygon.  Default: false for paths, true for 1-regions
+//   eps = Largest positional variance allowed.  Default: 1e-9
+function path_merge_collinear(path, closed, eps=_EPSILON) =
     is_1region(path) ? path_merge_collinear(path[0], default(closed,true), eps) :
     let(closed=default(closed,false))
     assert(is_bool(closed))
-    assert( is_path(path), "\nInvalid path in path_merge_collinear.")
+    assert( is_path(path,undef), "\nInvalid path in path_merge_collinear.")
     assert( is_undef(eps) || (is_finite(eps) && (eps>=0) ), "\nInvalid tolerance.")
+    let(path = deduplicate(path, closed=closed, eps=eps))
     len(path)<=2 ? path :
-    let(path = deduplicate(path, closed=closed))
     [
       if(!closed) path[0],
       for(triple=triplet(path,wrap=closed))
-        if (!is_collinear(triple,eps=eps)) triple[1],
+        if (!is_collinear(triple,eps=eps) || (triple[1]-triple[0])*(triple[2]-triple[1])<0) triple[1],
       if(!closed) last(path)
     ];
+
+
+
+// Function: path_merge_collinear_indexed()
+// Synopsis: Removes unnecessary collinear points from a path specified as an index list into a list
+// SynTags: Path
+// Topics: Paths, Regions
+// Description:
+//   Given a {{path}} and a list of indices, removes unnecessary sequential collinear points found in `path[indices]` and returns
+//   the list of indices corresponding to the simplified path.  When `closed=true` either of the path
+//   endpoints may be removed.  If you don't provide `indices` then the default is the consecutive index
+//   list `[0,...,len(list)-1]`.  This is useful if you need to remove collinear points from list A and then
+//   remove corresponding points from list B.  
+// Usage:
+//   ind = path_merge_collinear_indexed(path, [indices], [closed], [eps]);
+// Arguments:
+//   path = A path of any dimension or a 1-region
+//   indices = Index list that indexes into `path`.  Default: `count(path)`
+//   closed = treat as closed polygon.  Default: false for paths, true for 1-regions
+//   eps = Largest positional variance allowed.  Default: 1e-9
+function path_merge_collinear_indexed(path, indices, closed, eps=_EPSILON) =
+    is_1region(path) ? path_merge_collinear_indexed(path[0], indices, default(closed,true), eps) :
+    let(
+      closed=default(closed,false),
+      indices=default(indices,count(path))
+    )
+    assert(is_bool(closed))
+    assert( is_path(path,undef), "\nInvalid path in path_merge_collinear.")
+    assert( is_undef(eps) || (is_finite(eps) && (eps>=0) ), "\nInvalid tolerance.")
+    assert( is_vector(indices), "\nindices must be a list of indices values")
+    assert( min(indices)>=0, "\nIndices list has negative entry")
+    assert( max(indices)<len(path), "\nIndices list has entry beyond the end of the list")
+    let(indices = deduplicate_indexed(path, indices, closed=closed, eps=eps))
+    len(indices)<=2 ? indices :
+    [
+      if(!closed) indices[0],
+      for(triple=triplet(indices,wrap=closed))
+        let(pts=select(path,triple))
+        if (!is_collinear(pts,eps=eps) || (pts[1]-pts[0])*(pts[2]-pts[1])<0) triple[1],
+      if(!closed) last(indices)
+    ];
+
 
 
 // Section: Path length calculation
@@ -176,13 +223,14 @@ function path_merge_collinear(path, closed, eps=EPSILON) =
 //   Returns the length of the given {{path}}.
 // Arguments:
 //   path = Path of any dimension or 1-region. 
-//   closed = true if the path is closed.  Default: false
+//   closed = true if the path is closed.  Default: false for paths, true for 1-regions
 // Example:
-//   path = [[0,0], [5,35], [60,-25], [80,0]];
-//   echo(path_length(path));
+//   path = rect(10);
+//   echo(path_length(path));              // Displays 30
+//   echo(path_length(path,closed=true));  // Displays 40
 function path_length(path,closed) =
     is_1region(path) ? path_length(path[0], default(closed,true)) :
-    assert(is_path(path), "\nInvalid path in path_length.")
+    assert(is_path(path,undef), "\nInvalid path in path_length.")
     let(closed=default(closed,false))
     assert(is_bool(closed))
     len(path)<2? 0 :
@@ -199,11 +247,11 @@ function path_length(path,closed) =
 //   Returns list of the length of each segment in a path
 // Arguments:
 //   path = path in any dimension or 1-region
-//   closed = true if the path is closed.  Default: false
+//   closed = true if the path is closed.  Default: false for paths, true for 1-regions
 function path_segment_lengths(path, closed) =
     is_1region(path) ? path_segment_lengths(path[0], default(closed,true)) :
     let(closed=default(closed,false))
-    assert(is_path(path),"\nInvalid path in path_segment_lengths.")
+    assert(is_path(path,undef),"\nInvalid path in path_segment_lengths.")
     assert(is_bool(closed))
     [
         for (i=[0:1:len(path)-2]) norm(path[i+1]-path[i]),
@@ -224,11 +272,11 @@ function path_segment_lengths(path, closed) =
 //    point of the path to the first point.
 // Arguments:
 //    path = path in any dimension or a 1-region
-//    closed = set to true if path is closed.  Default: false
+//    closed = set to true if path is closed.  Default: false for paths, true for 1-regions
 function path_length_fractions(path, closed) =
     is_1region(path) ? path_length_fractions(path[0], default(closed,true)):
     let(closed=default(closed, false))
-    assert(is_path(path))
+    assert(is_path(path,undef))
     assert(is_bool(closed))
     let(
         lengths = [
@@ -258,7 +306,7 @@ function path_length_fractions(path, closed) =
 /// Arguments:
 ///   path = The path to find self intersections of.
 ///   closed = If true, treat path like a closed polygon.  Default: true
-///   eps = The epsilon error value to determine whether two points coincide.  Default: `EPSILON` (1e-9)
+///   eps = The epsilon error value to determine whether two points coincide.  Default: 1e-9
 /// Example(2D):
 ///   path = [
 ///       [-100,100], [0,-50], [100,100], [100,-100], [0,50], [-100,-100]
@@ -267,7 +315,7 @@ function path_length_fractions(path, closed) =
 ///   // isects == [[[-33.3333, 0], 0, 0.666667, 4, 0.333333], [[33.3333, 0], 1, 0.333333, 3, 0.666667]]
 ///   stroke(path, closed=true, width=1);
 ///   for (isect=isects) translate(isect[0]) color("blue") sphere(d=10);
-function _path_self_intersections(path, closed=true, eps=EPSILON) =
+function _path_self_intersections(path, closed=true, eps=_EPSILON) =
     let(
         path = closed ? list_wrap(path,eps=eps) : path,
         plen = len(path)
@@ -304,7 +352,9 @@ function _path_self_intersections(path, closed=true, eps=EPSILON) =
 
 
 // Section: Resampling - changing the number of points in a path
-
+//   Unlike other path related functions, the resampling functions in this section
+//   default to `closed=true`, which means they assume the input path represents
+//   a polygon.  
 
 // Input `data` is a list that sums to an integer. 
 // Returns rounded version of input data so that every 
@@ -331,15 +381,16 @@ function _sum_preserving_round(data, index=0) =
 // Usage:
 //   newpath = subdivide_path(path, n|refine=|maxlen=, [method=], [closed=], [exact=]);
 // Description:
-//   Takes a {{path}} as input (closed or open) and subdivides the path to produce a more
-//   finely sampled path.  You control the subdivision process by using the `maxlen` arg
+//   Takes a {{path}} as input and subdivides the path to produce a more
+//   finely sampled path.  By default the path is assumed to describe a closed polygon (`closed=true`).
+//   You control the subdivision process by using the `maxlen` arg
 //   to specify a maximum segment length, or by specifying `n` or `refine`, which request
 //   a certain {{point}} count in the output.
 //   .
 //   You can specify the point count using the `n` option, where
 //   you give the number of points you want in the output, or you can use
 //   the `refine` option, where you specify a resampling factor.  If `refine=3` then
-//   the number of points would increase by a factor of three, so a four point square would
+//   the number of points is multiplied by three, so a four point square would
 //   have 12 points after subdivision.  With point-count subdivision, the new points can be distributed
 //   proportional to length (`method="length"`), which is the default, or they can be divided up evenly among all the path segments
 //   (`method="segment"`).  If the extra points don't fit evenly on the path then the
@@ -352,7 +403,7 @@ function _sum_preserving_round(data, index=0) =
 //   points than you requested, but the sampling is still uniform.  In our example of the
 //   square with `n=13`, you get only 12 points output, with the same number of points on each edge.
 //   .
-//   The points are always distributed uniformly on each segment.  The `method="length"` option does
+//   The points are always distributed uniformly on each segment.  The `method="length"` option
 //   means that the number of points on a segment is based on its length, but the points are still
 //   distributed uniformly on each segment, independent of the other segments.  
 //   With the `"segment"` method you can also give `n` as a vector of counts.  This 
@@ -363,16 +414,16 @@ function _sum_preserving_round(data, index=0) =
 //   path there is an extra point at the end, so the number of points is sum(n)+1.
 //   .
 //   If you use the `maxlen` option then you specify the maximum length segment allowed in the output.
-//   Each segment is subdivided into the largest number of segments meeting your requirement.  As above,
+//   Each segment is subdivided into the fewest segments meeting your requirement.  As above,
 //   the sampling is uniform on each segment, independent of the other segments.  With the `maxlen` option
 //   you cannot specify `method` or `exact`.    
 // Arguments:
 //   path = path in any dimension or a 1-region
-//   n = scalar total number of points desired or with `method="segment"` can be a vector requesting `n[i]-1` new points added to segment i.
+//   n = Integer total point count, at least the input point count. With `method="segment"`, a vector of positive integers requests `n[i]-1` new points on segment i.
 //   ---
-//   refine = increase total number of points by this factor (specify only one of n, refine and maxlen)
+//   refine = Multiply point count by this factor, at least 1 (specify only one of n, refine and maxlen).
 //   maxlen = maximum length segment in the output (specify only one of n, refine and maxlen)
-//   closed = set to false if the path is open.  Default: True
+//   closed = set to false if the path is open.  Default: true
 //   exact = if true return exactly the requested number of points, possibly sacrificing uniformity.  If false, return uniform point sample that may not match the number of points requested.  (Not allowed with maxlen.) Default: true
 //   method = One of `"length"` or `"segment"`.  If `"length"`, adds vertices in proportion to segment length, so short segments get fewer points.  If `"segment"`, add points evenly among the segments, so all segments get the same number of points.  (Not allowed with maxlen.) Default: `"length"`
 // Example(2D):
@@ -415,17 +466,28 @@ function _sum_preserving_round(data, index=0) =
 // Example(FlatSpin,VPD=15,VPT=[0,0,1.5]): Three-dimensional paths also work
 //   mypath = subdivide_path([[0,0,0],[2,0,1],[2,3,2]], 12);
 //   move_copies(mypath)sphere(r=.1,$fn=32);
-function subdivide_path(path, n, refine, maxlen, closed=true, exact, method) =
+function subdivide_path(path, n, _named, refine, maxlen, closed=true, exact, method) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(path = force_path(path))
-    assert(is_path(path), "\nInvalid path or 1-region.")
-    assert(num_defined([n,refine,maxlen]), "\nMust give exactly one of n, refine, and maxlen.")
+    assert(is_path(path,undef), "\nInvalid path or 1-region.")
+    assert(num_defined([n,refine,maxlen])==1, "\nMust give exactly one of n, refine, and maxlen.")
+    assert(is_bool(closed), "\nclosed must be Boolean.")
+    assert(is_undef(exact) || is_bool(exact), "\nexact must be Boolean.")
+    assert(is_undef(method) || in_list(method,["length","segment"]), "\nUnknown subdivision method.")
+    assert(is_undef(n) || (is_int(n) && n>=len(path))
+           || (is_vector(n,len(path)-(closed?0:1)) && all_integer(n) && min(n)>=1),
+           "\nPoint counts must be integers and must not remove input vertices.")
+    assert(is_undef(refine) || (is_finite(refine) && refine>=1), "\nrefine must be at least 1.")
+    assert(is_undef(maxlen) || (is_finite(maxlen) && maxlen>0), "\nmaxlen must be positive.")
+    assert(is_undef(maxlen) || (is_undef(method) && is_undef(exact)),
+           "\nCannot give method or exact with maxlen.")
     refine==1 || n==len(path) ? path :
     is_def(maxlen) ?
         assert(is_undef(method), "\nCannot give method with maxlen.")
         assert(is_undef(exact), "\nCannot give exact with maxlen.")
         [
          for (p=pair(path,closed))
-           let(steps = ceil(norm(p[1]-p[0])/maxlen))
+           let(steps = max(1,ceil(norm(p[1]-p[0])/maxlen)))
            each lerpn(p[0], p[1], steps, false),
          if (!closed) last(path)
         ]               
@@ -475,9 +537,11 @@ function subdivide_path(path, n, refine, maxlen, closed=true, exact, method) =
 // Topics: Paths
 // See Also: simplify_path(), subdivide_path()
 // Usage:
-//   newpath = resample_path(path, n|spacing=, [closed=]);
+//   newpath = resample_path(path, n|spacing=, [keep_corners=], [closed=]);
 // Description:
-//   Compute a uniform resampling of the input {{path}}.  If you specify `n` then the output path has `n`
+//   Compute a uniform resampling of the input {{path}}.
+//   By default the path is assumed to describe a closed polygon (`closed=true`).
+//   If you specify `n` then the output path has `n`
 //   {{points}} spaced uniformly (by linear interpolation along the input path segments).  The only points of the
 //   input path that are guaranteed to appear in the output path are the starting and ending points, and any
 //   points that have an angular deflection of at least the number of degrees given in `keep_corners`.
@@ -519,9 +583,10 @@ function subdivide_path(path, n, refine, maxlen, closed=true, exact, method) =
 //   stroke(path);
 //   color("red")move_copies(sampled) circle($fn=16);
 
-function resample_path(path, n, spacing, keep_corners, closed=true) =
+function resample_path(path, n, _named, spacing, keep_corners, closed=true) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(path = force_path(path))
-    assert(is_path(path), "\nInvalid path or 1-region.")
+    assert(is_path(path,undef), "\nInvalid path or 1-region.")
     assert(num_defined([n,spacing])==1,"\nMust define exactly one of n and spacing.")
     assert(n==undef || (is_integer(n) && n>0))
     assert(spacing==undef || (is_finite(spacing) && spacing>0))
@@ -541,11 +606,11 @@ function resample_path(path, n, spacing, keep_corners, closed=true) =
         subpaths = [ for (p = pair(corners)) [for(i = [p.x:1:p.y]) path[i%pcnt]] ],
         n = is_undef(n)? undef : closed? n+1 : n
     )
-    assert(n==undef || n >= len(corners), "\nThere are nore than `n=` corners whose angle is greater than `keep_corners=`.")
+    assert(n==undef || n >= len(corners), "\nThere are more than `n=` corners whose angle is greater than `keep_corners=`.")
     let(
         lens = [for (subpath = subpaths) path_length(subpath)],
         part_ns = is_undef(n)
-          ? [for (i=idx(subpaths)) max(1,round(lens[i]/spacing)-1)]
+          ? [for (i=idx(subpaths)) max(0,round(lens[i]/spacing)-1)]
           : let(
                 ccnt = len(corners),
                 parts = [for (l=lens) (n-ccnt) * l/plen]
@@ -575,10 +640,11 @@ function resample_path(path, n, spacing, keep_corners, closed=true) =
 //   newpath = simplify_path(path, maxerr, [closed=]);
 // Description:
 //   This is intended for irregular paths such as coastlines, or paths having fractal self-similarity.
+//   By default the path is assumed to describe a closed polygon (`closed=true`).
 //   The original path is simplified by removing points that fall within a specified margin of error,
 //   leaving behind those points that contribute to dominant features of the path. This operation has the
 //   effect of making the point spacing somewhat more uniform. For coastlines, up to 80% reduction in path
-//   length is possible with small degradation of the original shape. The input path may be 2D or 3D.
+//   length is possible with small degradation of the original shape.
 //   .
 //   The `maxerr` parameter determines which points of the original path are kept. A point is kept if it
 //   deviates beyond `maxerr` distance from a straight line between the last kept point and a point further
@@ -587,6 +653,7 @@ function resample_path(path, n, spacing, keep_corners, closed=true) =
 //   reduction you want. A smaller value of `maxerr` returns more detail in the output, and a larger value
 //   causes details to be lost. For paths such as coastlines, a `maxerr` value less than 1% of the maximum
 //   bounding box dimension is a good starting value.
+//   If a closed polygon would collapse to fewer than three noncollinear vertices, the original polygon is returned.
 //   .
 //   For unclosed paths (where `closed=false`) the endpoints of the path are preserved. When `closed=true`,
 //   the path is treated as continuous and only dominant features that happen to be near the endpoints are
@@ -595,7 +662,7 @@ function resample_path(path, n, spacing, keep_corners, closed=true) =
 //   path = Path in any dimension or 1-region
 //   maxerr = Maximum deviation from line connecting last kept point to a further point; points beyond this deviation are kept.
 //   ---
-//   closed = Set to true if path is closed. If false, endpoints are retained in the output. Default: false
+//   closed = Set to true if path is closed.  Default: true
 // Example(2D,Med,VPD=38000,VPT=[5600,6500,0]): A map of California, originally a 262-point polygon (yellow, on left), reduced to 39 points (green, on right).
 //   calif = [
 //   [225,12681], [199,12544], [180,12490], [221,12435], [300,12342], [310,12315], [320,12263], [350,12154],
@@ -636,32 +703,38 @@ function resample_path(path, n, spacing, keep_corners, closed=true) =
 //   left(4000) polygon(calif);
 //   right(4000) color("lightgreen") polygon(newpoly);
 
-function simplify_path(path, maxerr, closed=false) =
+function simplify_path(path, maxerr, _named, closed=true) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(path = force_path(path))
-    assert(is_path(path), "\nInvalid path or 1-region.")
-    assert(is_num(maxerr) && maxerr>0, "\nParameter 'maxerr' must be a positive number.")
+    assert(is_bool(closed))
+    assert(is_path(path,undef), "\nInvalid path or 1-region.")
+    assert(is_finite(maxerr) && maxerr>0, "\nParameter 'maxerr' must be a positive number.")
+    let(n=len(path))
+    n<=2 ? path :
+    let(unclosed=_err_resample(path,maxerr,n))
+    !closed ? [for(i=unclosed) path[i]] :
     let(
-        n = len(path),
-        unclosed = _err_resample(path, maxerr, n) // get simplified path including original endpoints
-    ) closed ? let( // search for new corners between the corners found on either side of the end points
-        nu = len(unclosed),
-        cornerpath = [
-            for(i=[unclosed[nu-2]:n-1]) path[i],
-            for(i=[0:unclosed[1]]) path[i]
+        nu=len(unclosed),
+        cornerpath=[
+            for(i=[unclosed[nu-2]:1:n-1]) path[i],
+            for(i=[0:1:unclosed[1]]) path[i]
         ],
-        corner_resample = _err_resample(cornerpath, maxerr, len(cornerpath)),
-        nc = len(corner_resample)
-    ) [
-        for(i=[1:nu-2]) path[unclosed[i]], // exclude endpoints
-        if(nc>2) for(i=[1:nc-2]) cornerpath[corner_resample[i]] // insert new corners if any
-    ]
-    : [ for(i=unclosed) path[i] ];
+        corners=_err_resample(cornerpath,maxerr,len(cornerpath)),
+        result=deduplicate([
+            for(i=[1:1:nu-2]) path[unclosed[i]],
+            for(i=[1:1:len(corners)-2]) cornerpath[corners[i]]
+        ],closed=true)
+    )
+    len(result)<3 || is_collinear(result) ? path : result;
 
 /// return a resampled path based on error deviation, retaining path endpoints (i.e. assume path is not closed)
 function _err_resample(path, maxerr, n, i1=0, i2=2, resultidx=[0], iter=0) =
-    n <= 2 ? path :
+    n <= 2 ? count(n) :
     i2 >= n || i2-i1<2 ? concat(resultidx, [n-1]) : let(
-        dists = [ for(i=[i1+1:i2-1]) let(j=i%n) point_line_distance(path[j], [path[i1], path[i2%n]]) ],
+        chord=[path[i1],path[i2%n]],
+        has_line=_valid_line(chord),
+        dists=[for(i=[i1+1:1:i2-1])
+                   has_line ? point_line_distance(path[i%n],chord) : norm(path[i%n]-chord[0])],
         imaxdist = max_index(dists),
         newfound = dists[imaxdist] >= maxerr,
         newidx1 = newfound ? i1+imaxdist+1 : i1,
@@ -686,9 +759,9 @@ function _err_resample(path, maxerr, n, i1=0, i2=2, resultidx=[0], iter=0) =
 //   If closed is set to true then treat the path as a polygon.
 // Arguments:
 //   path = 2D path or 1-region
-//   closed = set to true to treat path as a polygon.  Default: false
-//   eps = Epsilon error value used for determine if points coincide.  Default: `EPSILON` (1e-9)
-function is_path_simple(path, closed, eps=EPSILON) =
+//   closed = set to true to treat path as a polygon.  Default: false for paths, true for 1-regions
+//   eps = Epsilon error value used for determine if points coincide.  Default: 1e-9
+function is_path_simple(path, closed, eps=_EPSILON) =
     is_1region(path) ? is_path_simple(path[0], default(closed,true), eps) :
     let(closed=default(closed,false))
     assert(is_path(path, 2),"\nMust give a 2D path.")
@@ -714,14 +787,14 @@ function is_path_simple(path, closed, eps=EPSILON) =
 // Topics: Paths
 // See Also: point_line_distance(), line_closest_point()
 // Usage:
-//   index_pt = path_closest_point(path, pt);
+//   index_pt = path_closest_point(path, pt, [closed]);
 // Description:
 //   Finds the closest {{path}} segment, and {{point}} on that segment to the given point.
 //   Returns `[SEGNUM, POINT]`
 // Arguments:
 //   path = Path of any dimension or a 1-region.
 //   pt = The point to find the closest point to.
-//   closed = If true, the path is considered closed.
+//   closed = If true, the path is considered closed.  Default: false for paths, true for 1-regions
 // Example(2D):
 //   path = circle(d=100,$fn=6);
 //   pt = [20,10];
@@ -729,11 +802,12 @@ function is_path_simple(path, closed, eps=EPSILON) =
 //   stroke(path, closed=true);
 //   color("blue") translate(pt) circle(d=3, $fn=12);
 //   color("red") translate(closest[1]) circle(d=3, $fn=12);
-function path_closest_point(path, pt, closed=true) =
-    let(path = force_path(path))
-    assert(is_path(path), "\nInput must be a path.")
-    assert(is_vector(pt, len(path[0])), "\nInput pt must be a compatible vector.")
+function path_closest_point(path, pt, closed) =
+    is_1region(path) ? path_closest_point(path[0], pt, default(closed,true)) :
+    let(closed=default(closed,false))
     assert(is_bool(closed))
+    assert(is_path(path,undef), "\nInput must be a path.")
+    assert(is_vector(pt, len(path[0])), "\nInput pt must be a compatible vector.")
     let(
         pts = [for (seg=pair(path,closed)) line_closest_point(seg,pt,SEGMENT)],
         dists = [for (p=pts) norm(p-pt)],
@@ -755,7 +829,7 @@ function path_closest_point(path, pt, closed=true) =
 //   values.
 // Arguments:
 //   path = path of any dimension or a 1-region
-//   closed = set to true of the path is closed.  Default: false
+//   closed = set to true of the path is closed.  Default: false for paths, true for 1-regions
 //   uniform = set to false to correct for non-uniform sampling.  Default: true
 // Example(2D): A shape with non-uniform sampling gives distorted derivatives that may be undesirable.  Derivatives tilt toward the long edges of the rectangle.  
 //   rect = square([10,3]);
@@ -775,7 +849,7 @@ function path_tangents(path, closed, uniform=true) =
     is_1region(path) ? path_tangents(path[0], default(closed,true), uniform) :
     let(closed=default(closed,false))
     assert(is_bool(closed))
-    assert(is_path(path))
+    assert(is_path(path,undef))
     !uniform ? [for(t=deriv(path,closed=closed, h=path_segment_lengths(path,closed))) unit(t)]
              : [for(t=deriv(path,closed=closed)) unit(t)];
 
@@ -800,7 +874,7 @@ function path_tangents(path, closed, uniform=true) =
 // Arguments:
 //   path = 2D or 3D path or a 1-region
 //   tangents = path tangents optionally supplied
-//   closed = if true path is treated as a polygon.  Default: false
+//   closed = if true path is treated as a polygon.  Default: false for paths, true for 1-regions
 function path_normals(path, tangents, closed) =
     is_1region(path) ? path_normals(path[0], tangents, default(closed,true)) :
     let(closed=default(closed,false))
@@ -810,7 +884,8 @@ function path_normals(path, tangents, closed) =
          tangents = default(tangents, path_tangents(path,closed)),
          dim=len(path[0])
     )
-    assert(is_path(tangents) && len(tangents[0])==dim,"\nDimensions of path and tangents must match.")
+    assert(is_path(tangents) && len(tangents)==len(path) && len(tangents[0])==dim,
+           "\nPath and tangents must have the same length and dimension.")
     [
      for(i=idx(path))
          let(
@@ -820,7 +895,7 @@ function path_normals(path, tangents, closed) =
         )
         dim == 2 ? [tangents[i].y,-tangents[i].x]
                  : let( v=cross(cross(pts[1]-pts[0], pts[2]-pts[0]),tangents[i]))
-                   assert(norm(v)>EPSILON, "\n3D path contains collinear points.")
+                   assert(norm(v)>_EPSILON, "\n3D path contains collinear points.")
                    unit(v)
     ];
 
@@ -835,12 +910,12 @@ function path_normals(path, tangents, closed) =
 //   Numerically estimate the curvature of the {{path}} (in any dimension).
 // Arguments:
 //   path = path in any dimension or a 1-region
-//   closed = if true then treat the path as a polygon.  Default: false
+//   closed = if true then treat the path as a polygon.  Default: false for paths, true for 1-regions
 function path_curvature(path, closed) =
     is_1region(path) ? path_curvature(path[0], default(closed,true)) :
     let(closed=default(closed,false))
     assert(is_bool(closed))
-    assert(is_path(path))
+    assert(is_path(path,undef))
     let( 
         d1 = deriv(path, closed=closed),
         d2 = deriv2(path, closed=closed)
@@ -886,21 +961,22 @@ function path_torsion(path, closed=false) =
 //   normals = surface_normals(surf, [col_wrap=], [row_wrap=]);
 // Description:
 //   Numerically estimate the normals to a surface defined by a 2D array of 3d {{points}}, which can
-//   also be regarded as an array of {{paths}} (all of the same length).  
+//   also be regarded as an array of {{paths}} (all of the same length). Returned normals have unit length.
 // Arguments:
 //   surf = surface in 3d defined by a 2D array of points
 //   ---
 //   row_wrap = if true then wrap path in the row direction (first index)
 //   col_wrap = if true then wrap path in the column direction (second index)
 
-function surface_normals(surf, col_wrap=false, row_wrap=false) =
+function surface_normals(surf, _named, col_wrap=false, row_wrap=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
   let(
       rowderivs = [for(y=[0:1:len(surf)-1])  path_tangents(surf[y],closed=col_wrap)],
       colderivs = [for(x=[0:1:len(surf[0])-1]) path_tangents(column(surf,x), closed=row_wrap)]
   )
   [for(y=[0:1:len(surf)-1])
      [for(x=[0:1:len(surf[0])-1])
-         cross(colderivs[x][y],rowderivs[y][x])]];
+         unit(cross(colderivs[x][y],rowderivs[y][x]))]];
 
 
 
@@ -921,14 +997,14 @@ function surface_normals(surf, col_wrap=false, row_wrap=false) =
 //   If the input path is closed then the final path includes the
 //   original starting {{point}}.  The list of cut distances must be
 //   in ascending order and should not include the endpoints: 0 
-//   or `len(path)`.  If you repeat a distance, you get an
+//   or the total path length. If you repeat a distance, you get an
 //   empty list in that position in the output.  If you give an
 //   empty cutdist array, you get the input path as output
 //   (without the final vertex doubled in the case of a closed path).
 // Arguments:
 //   path = path of any dimension or a 1-region
 //   cutdist = Distance or list of distances where path is cut
-//   closed = If true, treat the path as a closed polygon.  Default: false
+//   closed = If true, treat the path as a closed polygon.  Default: false for paths, true for 1-regions
 // Example(2D,NoAxes):
 //   path = circle(d=100);
 //   segs = path_cut(path, [50, 200], closed=true);
@@ -938,9 +1014,11 @@ function path_cut(path,cutdist,closed) =
   is_1region(path) ? path_cut(path[0], cutdist, default(closed,true)):
   let(closed=default(closed,false))
   assert(is_bool(closed))
+  assert(is_path(path,undef), "\nInvalid path.")
+  cutdist==[] ? [path] :
   assert(is_vector(cutdist))
-  assert(last(cutdist)<path_length(path,closed=closed)-EPSILON,"\nCut distances must be smaller than the path length.")
-  assert(cutdist[0]>EPSILON, "\nCut distances must be strictly positive.")
+  assert(last(cutdist)<path_length(path,closed=closed)-_EPSILON,"\nCut distances must be smaller than the path length.")
+  assert(cutdist[0]>_EPSILON, "\nCut distances must be strictly positive.")
   let(
       cutlist = path_cut_points(path,cutdist,closed=closed)
   )
@@ -981,7 +1059,7 @@ function _path_cut_getpaths(path, cutlist, closed) =
 //   Cuts a {{path}} at a list of distances from the first {{point}} in the path.  Returns a list of the cut
 //   points and indices of the next point in the path after that point.  So for example, a return
 //   value entry of [[2,3], 5] means that the cut point was [2,3] and the next point on the path after
-//   this point is path[5].  If the path is too short then path_cut_points returns undef.  If you set
+//   this point is path[5].  If the path is too short then path_cut_points asserts an error.  If you set
 //   `direction` to true then `path_cut_points` also returns the tangent vector to the path and a normal
 //   vector to the path.  It tries to find a normal vector that is coplanar to the path near the cut
 //   point.  If this fails, it returns a normal vector parallel to the xy plane.  The output with
@@ -997,7 +1075,7 @@ function _path_cut_getpaths(path, cutlist, closed) =
 //   path = path to cut
 //   cutdist = distances where the path should be cut (a list) or a scalar single distance
 //   ---
-//   closed = set to true if the curve is closed.  Default: false
+//   closed = set to true if the curve is closed.  Default: false for paths, true for 1-regions
 //   direction = set to true to return direction vectors.  Default: false
 //
 // Example(NORENDER):
@@ -1005,13 +1083,20 @@ function _path_cut_getpaths(path, cutlist, closed) =
 //   path_cut_points(square, [.5,1.5,2.5]);   // Returns [[[0.5, 0], 1], [[1, 0.5], 2], [[0.5, 1], 3]]
 //   path_cut_points(square, [0,1,2,3]);      // Returns [[[0, 0], 1], [[1, 0], 2], [[1, 1], 3], [[0, 1], 4]]
 //   path_cut_points(square, [0,0.8,1.6,2.4,3.2], closed=true);  // Returns [[[0, 0], 1], [[0.8, 0], 1], [[1, 0.6], 2], [[0.6, 1], 3], [[0, 0.8], 4]]
-//   path_cut_points(square, [0,0.8,1.6,2.4,3.2]);               // Returns [[[0, 0], 1], [[0.8, 0], 1], [[1, 0.6], 2], [[0.6, 1], 3], undef]
-function path_cut_points(path, cutdist, closed=false, direction=false) =
+//   // path_cut_points(square, [0,0.8,1.6,2.4,3.2]); // Error: the open path has length 3, less than 3.2.
+function path_cut_points(path, cutdist, _named, closed, direction=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    is_1region(path) ? path_cut_points(path=path[0],cutdist=cutdist,closed=default(closed,true),direction=direction) :
+    let(closed=default(closed,false))
+    assert(is_path(path,undef), "\nInvalid path.")
+    assert(is_bool(closed) && is_bool(direction))
     let(long_enough = len(path) >= (closed ? 3 : 2))
     assert(long_enough,len(path)<2 ? "\nTwo points needed to define a path." : "\nClosed path must include three points.")
-    is_num(cutdist) ? path_cut_points(path, [cutdist],closed, direction)[0] :
+    is_num(cutdist) ? path_cut_points(path=path, cutdist=[cutdist], closed=closed, direction=direction)[0] :
+    cutdist == []? [] :
     assert(is_vector(cutdist))
     assert(is_increasing(cutdist), "\nCut distances must be an increasing list.")
+    assert(cutdist[0]>=0, str("Cut distances must be non-negative.  Got: ", cutdist[0]))
     let(cuts = path_cut_points_recurse(path,cutdist,closed))
     !direction
        ? cuts
@@ -1117,22 +1202,23 @@ function _cut_to_seg_u_form(pathcut, path, closed) =
 //   paths = split_path_at_self_crossings(path, [closed], [eps]);
 // Description:
 //   Splits a 2D {{path}} into sub-paths wherever the original path crosses itself.
+//   By default the path is assumed to describe a closed polygon (`closed=true`).
 //   Splits may occur mid-segment, so new vertices are created at the intersection points.
 //   Returns a list of the resulting subpaths.  
 // Arguments:
 //   path = A 2D path or a 1-region.
 //   closed = If true, treat path as a closed polygon.  Default: true
-//   eps = Acceptable variance.  Default: `EPSILON` (1e-9)
+//   eps = Acceptable variance.  Default: 1e-9
 // Example(2D,NoAxes):
 //   path = [ [-100,100], [0,-50], [100,100], [100,-100], [0,50], [-100,-100] ];
 //   paths = split_path_at_self_crossings(path);
 //   rainbow(paths) stroke($item, closed=false, width=3);
-function split_path_at_self_crossings(path, closed=true, eps=EPSILON) =
+function split_path_at_self_crossings(path, closed=true, eps=_EPSILON) =
     let(path = force_path(path))
     assert(is_path(path,2), "\nMust give a 2D path.")
     assert(is_bool(closed))
     let(
-        path = list_unwrap(path, eps=eps),
+        path = closed ? list_unwrap(path, eps=eps) : path,
         isects = deduplicate(
             eps=eps,
             concat(
@@ -1160,20 +1246,38 @@ function split_path_at_self_crossings(path, closed=true, eps=EPSILON) =
     ];
 
 
-function _tag_self_crossing_subpaths(path, nonzero, closed=true, eps=EPSILON) =
+/// Cached boundary data for local side probes: start, direction, squared length.
+function _boundary_probe_data(paths) =
+    [for(path=paths, seg=pair(path,true))
+        let(v=seg[1]-seg[0], len2=v*v)
+        if(len2>0) [seg[0],v,len2]];
+
+/// Stay clear of other boundaries; ignore segments containing the probe midpoint.
+function _boundary_probe_distance(point, segment, data, eps) =
+    let(
+        v=segment[1]-segment[0],
+        distances2=[for(edge=data)
+            let(w=point-edge[0], t=max(0,min(1,w*edge[1]/edge[2])),
+                delta=w-t*edge[1], d2=delta*delta)
+            if(d2>eps*eps) d2]
+    ) sqrt(min([v*v, each distances2]))/4;
+
+
+function _tag_self_crossing_subpaths(path, nonzero, closed=true, eps=_EPSILON) =
     let(
         subpaths = split_path_at_self_crossings(
-            path, closed=true, eps=eps
-        )
+            path, closed=closed, eps=eps
+        ),
+        probe_data=_boundary_probe_data([path])
     ) [
         for (subpath = subpaths) let(
             seg = select(subpath,0,1),
             mp = mean(seg),
-            n = line_normal(seg) / 2048,
+            n = line_normal(seg) * _boundary_probe_distance(mp,seg,probe_data,eps),
             p1 = mp + n,
             p2 = mp - n,
-            p1in = point_in_polygon(p1, path, nonzero=nonzero) >= 0,
-            p2in = point_in_polygon(p2, path, nonzero=nonzero) >= 0,
+            p1in = point_in_polygon(p1, path, nonzero=nonzero,eps=eps) >= 0,
+            p2in = point_in_polygon(p2, path, nonzero=nonzero,eps=eps) >= 0,
             tag = (p1in && p2in)? "I" : "O"
         ) [tag, subpath]
     ];
@@ -1189,11 +1293,12 @@ function _tag_self_crossing_subpaths(path, nonzero, closed=true, eps=EPSILON) =
 // Description:
 //   Given a possibly self-intersecting 2D {{polygon}}, constructs a representation of the original polygon as a list of
 //   non-intersecting simple polygons.  If nonzero is set to true then it uses the nonzero method for defining polygon membership.
-//   For simple cases, such as the pentagram, this produces the outer perimeter of a self-intersecting polygon.  
+//   For simple cases, such as the pentagram, this produces the outer perimeter of a self-intersecting polygon.
+//   Features in the polygon should be larger than `eps`.  
 // Arguments:
 //   poly = a 2D polygon or 1-region
 //   nonzero = If true use the nonzero method for checking if a point is in a polygon.  Otherwise use the even-odd method.  Default: false
-//   eps = The epsilon error value to determine whether two points coincide.  Default: `EPSILON` (1e-9)
+//   eps = The epsilon error value to determine whether two points coincide.  Default: 1e-9
 // Example(2D,NoAxes):  This cross-crossing polygon breaks up into its 3 components (regardless of the value of nonzero).
 //   poly = [
 //       [-100,100], [0,-50], [100,100],
@@ -1242,7 +1347,7 @@ function _tag_self_crossing_subpaths(path, nonzero, closed=true, eps=EPSILON) =
 //   polygon(poly);
 //   right(27)rainbow(polygon_parts(poly)) polygon($item);
 //   move([16,-14])rainbow(polygon_parts(poly,nonzero=true)) polygon($item);
-function polygon_parts(poly, nonzero=false, eps=EPSILON) =
+function polygon_parts(poly, nonzero=false, eps=_EPSILON) =
     let(poly = force_path(poly))
     assert(is_path(poly,2), "\nMust give 2D polygon.")
     assert(is_bool(nonzero))    
@@ -1254,7 +1359,7 @@ function polygon_parts(poly, nonzero=false, eps=EPSILON) =
     ) outregion;
 
 
-function _extreme_angle_fragment(seg, fragments, rightmost=true, eps=EPSILON) =
+function _extreme_angle_fragment(seg, fragments, rightmost=true, eps=_EPSILON) =
     !fragments? [undef, []] :
     let(
         delta = seg[1] - seg[0],
@@ -1298,8 +1403,8 @@ function _extreme_angle_fragment(seg, fragments, rightmost=true, eps=EPSILON) =
 ///   fragments = List of paths to be assembled into complete polygons.
 ///   rightmost = If true, assemble paths using rightmost turns. Leftmost if false.
 ///   startfrag = The fragment to start with.  Default: 0
-///   eps = The epsilon error value to determine whether two points coincide.  Default: `EPSILON` (1e-9)
-function _assemble_a_path_from_fragments(fragments, rightmost=true, startfrag=0, eps=EPSILON) =
+///   eps = The epsilon error value to determine whether two points coincide.  Default: 1e-9
+function _assemble_a_path_from_fragments(fragments, rightmost=true, startfrag=0, eps=_EPSILON) =
     len(fragments)==0? [[],[]] :
     len(fragments)==1? [fragments[0],[]] :
     let(
@@ -1353,8 +1458,8 @@ function _assemble_a_path_from_fragments(fragments, rightmost=true, startfrag=0,
 ///   Polygons with area < eps are discarded and not returned.  
 /// Arguments:
 ///   fragments = List of paths to be assembled into complete polygons.
-///   eps = The epsilon error value to determine whether two points coincide.  Default: `EPSILON` (1e-9)
-function _assemble_path_fragments(fragments, eps=EPSILON, _finished=[]) =
+///   eps = The epsilon error value to determine whether two points coincide.  Default: 1e-9
+function _assemble_path_fragments(fragments, eps=_EPSILON, _finished=[]) =
     len(fragments)==0? _finished :
     let(
         minxidx = min_index([
@@ -1375,7 +1480,7 @@ function _assemble_path_fragments(fragments, eps=EPSILON, _finished=[]) =
         l_area = abs(polygon_area(result_l[0])),
         r_area = abs(polygon_area(result_r[0])),
         result = l_area < r_area? result_l : result_r,
-        newpath = list_unwrap(result[0]),
+        newpath = list_unwrap(result[0],eps=eps),
         remainder = result[1],
         finished = min(l_area,r_area)<eps ? _finished : concat(_finished, [newpath])
     ) _assemble_path_fragments(

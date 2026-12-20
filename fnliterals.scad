@@ -9,6 +9,9 @@
 // DefineHeader(Table;Headers=Positional|Definition||Named|Definition): FunctionLiteral Args
 //////////////////////////////////////////////////////////////////////
 
+_BOSL2_FNLITERALS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: fnliterals.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 //////////////////////////////////////////////////////////////////////
 // Section: Function Literal Algorithms
@@ -298,7 +301,8 @@ function find_all(func, list) =
 //   data = [8,5,3,7,4,2,9];
 //   echo(find_first(f_lte(4), data, start=3));
 //   // ECHO: 4
-function find_first(func, list, start=0) =
+function find_first(func, list, _named, start=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_function(func))
     assert(is_list(list))
     assert(is_finite(start))
@@ -418,7 +422,8 @@ function simple_hash(x) =
 //   for (kv = hm4()) {  // Iterates over all key/value pairs.
 //      echo(key=kv[0], val=kv[1]);
 //   }
-function hashmap(hashsize=127,items,table) =
+function hashmap(_named, hashsize=127,items,table) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 0 are accepted)") :
     let(
         table = !is_undef(table)? table : [for (i=[0:1:hashsize-1]) []]
     )
@@ -1751,17 +1756,17 @@ function f_is_region(a) = f_1arg(function (a) is_region(a))(a);
 function f_is_vnf(a) = f_1arg(function (a) is_vnf(a))(a);
 
 
-// Function: f_is_patch()
+// Function: f_is_bezier_patch()
 // Synopsis: Returns a function to determine if a value is a Bezier Patch structure.
 // Topics: Function Literals, Type Queries
 // See Also: f_is_undef(), f_is_bool(), f_is_num(), f_is_int(), f_is_string(), f_is_list()
 // Usage:
-//   fn = f_is_patch();
+//   fn = f_is_bezier_patch();
 // Description:
-//   A factory that returns function literals equivalent to `is_patch(a)`.
+//   A factory that returns function literals equivalent to `is_bezier_patch(a)`.
 // Arguments:
 //   a = If given, replaces the argument.
-function f_is_patch(a) = f_1arg(function (a) is_patch(a))(a);
+function f_is_bezier_patch(a) = f_1arg(function (a) is_bezier_patch(a))(a);
 
 
 

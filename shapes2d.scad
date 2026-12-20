@@ -11,12 +11,16 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Basic Modeling
+// FileTitle: 2D Shapes
 // FileSummary: Attachable circles, squares, polygons, teardrop.  Can make geometry or paths.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
 
-use <builtins.scad>
+BOSL2_SHAPES2D = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: shapes2d.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
+
+use <builtins.scad>
 
 
 // Section: 2D Primitives
@@ -36,10 +40,10 @@ use <builtins.scad>
 //   When called as the built-in module, creates a 2D square or rectangle of the given size.
 //   When called as a function, returns a 2D path/list of points for a square/rectangle of the given size.
 // Arguments:
-//   size = The size of the square to create.  If given as a scalar, both X and Y will be the same size.
+//   size = The size of the square to create.  If given as a scalar, both X and Y will be the same size. Default: 1
 //   center = If given and true, overrides `anchor` to be `CENTER`.  If given and false, overrides `anchor` to be `FRONT+LEFT`.
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `FRONT+LEFT`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Example(2D):
 //   square(40);
@@ -49,7 +53,8 @@ use <builtins.scad>
 //   path = square([40,30], anchor=FRONT, spin=30);
 //   stroke(path, closed=true);
 //   move_copies(path) color("blue") circle(d=2,$fn=8);
-function square(size=1, center, anchor, spin=0) =
+function square(size=1, center, _named, anchor, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         anchor = get_anchor(anchor, center, [-1,-1], [-1,-1]),
         size = is_num(size)? [size,size] : point2d(size)
@@ -65,7 +70,8 @@ function square(size=1, center, anchor, spin=0) =
     ) reorient(anchor,spin, two_d=true, size=size, p=path);
 
 
-module square(size=1, center, anchor, spin) {
+module square(size=1, center, _named, anchor, spin) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     anchor = get_anchor(anchor, center, [-1,-1], [-1,-1]);
     rsize = is_num(size)? [size,size] : point2d(size);
     size = [for (c = rsize) max(0,c)];
@@ -84,9 +90,9 @@ module square(size=1, center, anchor, spin) {
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: square()
 // Usage: As Module
-//   rect(size, [rounding], [chamfer], ...) [ATTACHMENTS];
+//   rect(size, [rounding=], [chamfer=], [corner_flip=], ...) [ATTACHMENTS];
 // Usage: As Function
-//   path = rect(size, [rounding], [chamfer], ...);
+//   path = rect(size, [rounding=], [chamfer=], [corner_flip=], ...);
 // Description:
 //   When called as a module, creates a 2D rectangle of the given size, with optional rounding or chamfering.
 //   When called as a function, returns a 2D path/list of points for a square/rectangle of the given size.
@@ -135,12 +141,13 @@ module square(size=1, center, anchor, spin) {
 //   path = rect([40,30], chamfer=5, anchor=FRONT, spin=30);
 //   stroke(path, closed=true);
 //   move_copies(path) color("blue") circle(d=2,$fn=8);
-module rect(size=1, rounding=0, atype="box", chamfer=0, anchor=CENTER, spin=0, corner_flip = false) {
+module rect(size=1, _named, rounding=0, atype="box", chamfer=0, anchor=CENTER, spin=0, corner_flip = false) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     errchk = assert(in_list(atype, ["box", "perim"]));
     size = [for (c = force_list(size,2)) max(0,c)];
     if (!all_positive(size)) {
         attachable(anchor,spin, two_d=true, size=size) {
-            union();
+            if (false) _square(size);
             children();
         }
     } else if (rounding==0 && chamfer==0) {
@@ -161,7 +168,8 @@ module rect(size=1, rounding=0, atype="box", chamfer=0, anchor=CENTER, spin=0, c
 
 
 
-function rect(size=1, rounding=0, chamfer=0, atype="box", anchor=CENTER, spin=0, _return_override, corner_flip = false) =
+function rect(size=1, _named, rounding=0, chamfer=0, atype="box", anchor=CENTER, spin=0, _return_override, corner_flip = false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     assert(is_num(size)     || is_vector(size,2))
     assert(is_num(chamfer)  || is_vector(chamfer,4))
     assert(is_num(rounding) || is_vector(rounding,4))
@@ -181,9 +189,10 @@ function rect(size=1, rounding=0, chamfer=0, atype="box", anchor=CENTER, spin=0,
                  [-size.x/2, -size.y/2],
                  [-size.x/2,  size.y/2],
                  [ size.x/2,  size.y/2],
-             ]
+             ],
+             rotpath = rot(spin, p=move(-v_mul(anchor,size/2), p=path))
         )
-        rot(spin, p=move(-v_mul(anchor,size/2), p=path))
+        _return_override ? [rotpath,undef] : rotpath
     :
     assert(all_zero(v_mul(chamfer,rounding),0), "Cannot specify chamfer and rounding at the same corner")
     let(
@@ -248,9 +257,11 @@ function rect(size=1, rounding=0, chamfer=0, atype="box", anchor=CENTER, spin=0,
 //   If `corner=` is given three 2D points, centers the circle so that it will be tangent to both segments of the path, on the inside corner.
 //   If `points=` is given three 2D points, centers and sizes the circle so that it passes through all three points.
 // Arguments:
-//   r = The radius of the circle to create.
+//   r = The radius of the circle to create. Default: 1 when not fitted through points.
 //   d = The diameter of the circle to create.
 //   ---
+//   points = Three non-collinear 2D points through which the circle passes. Cannot be combined with corner, r, or d.
+//   corner = Three 2D points defining a corner to which the circle is tangent. Cannot be combined with points.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Example(2D): By Radius
@@ -268,7 +279,21 @@ function rect(size=1, rounding=0, chamfer=0, atype="box", anchor=CENTER, spin=0,
 // Example(2D): Called as Function
 //   path = circle(d=50, anchor=FRONT, spin=45);
 //   stroke(path,closed=true);
-function circle(r, d, points, corner, anchor=CENTER, spin=0) =
+function circle(r, d, _named, points, corner, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    let(
+        data = _circle_center_radius(r,d,points,corner),
+        cp = data[0],
+        r = data[1]
+    )
+    assert(r>0, "Radius/diameter must be positive")
+    let(
+        sides = segs(r),
+        path = [for(i=[0:1:sides-1]) let(a=360-i*360/sides) r*[cos(a),sin(a)]]
+    ) move(cp, reorient(anchor,spin, two_d=true, r=r, p=path));
+
+/// Resolve fitted-circle inputs without applying placement or requiring a nonempty solid.
+function _circle_center_radius(r, d, points, corner) =
     assert(is_undef(corner) || (is_path(corner,[2]) && len(corner) == 3))
     assert(is_undef(points) || is_undef(corner), "Cannot specify both points and corner.")
     let(
@@ -293,52 +318,25 @@ function circle(r, d, points, corner, anchor=CENTER, spin=0) =
             let(
                 cp = [0, 0],
                 r = get_radius(r=r, d=d, dflt=1)
-            ) [cp, r],
-        cp = data[0],
-        r = data[1]
-    )
-    assert(r>0, "Radius/diameter must be positive")
-    let(
-        sides = segs(r),
-        path = [for (i=[0:1:sides-1]) let(a=360-i*360/sides) r*[cos(a),sin(a)]+cp]
-    ) reorient(anchor,spin, two_d=true, r=r, p=path);
+            ) [cp, r]
+    ) data;
 
-module circle(r, d, points, corner, anchor=CENTER, spin=0) {
-    if (is_path(points)) {
-        c = circle_3points(points);
-        check = assert(c!=undef && c[0] != undef, "Points must not be collinear.");
-        cp = c[0];
-        r = c[1];
-        translate(cp) {
-            attachable(anchor,spin, two_d=true, r=r) {
-                if (r>0) _circle(r=r);
-                children();
-            }
-        }
-    } else if (is_path(corner)) {
-        r = get_radius(r=r, d=d, dflt=1);
-        c = circle_2tangents(r=r, pt1=corner[0], pt2=corner[1], pt3=corner[2]);
-        check = assert(c != undef && c[0] != undef, "Points must not be collinear.");
-        cp = c[0];
-        translate(cp) {
-            attachable(anchor,spin, two_d=true, r=r) {
-                if (r>0) _circle(r=r);
-                children();
-            }
-        }
-    } else {
-        r = get_radius(r=r, d=d, dflt=1);
+module circle(r, d, _named, points, corner, anchor=CENTER, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
+    data = _circle_center_radius(r,d,points,corner);
+    cp = data[0];
+    r = data[1];
+    translate(cp)
         attachable(anchor,spin, two_d=true, r=r) {
             if (r>0) _circle(r=r);
             children();
         }
-    }
 }
 
 
 
 // Function&Module: ellipse()
-// Synopsis: Creates the approximation of an ellipse or a circle.
+// Synopsis: Creates the approximation of an ellipse.
 // SynTags: Geom, Path
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: circle(), circle_2tangents(), circle_3points()
@@ -347,35 +345,53 @@ module circle(r, d, points, corner, anchor=CENTER, spin=0) {
 // Usage: As a Function
 //   path = ellipse(r|d=, [realign=], [circum=], [uniform=], ...);
 // Description:
-//   When called as a module, creates a 2D polygon that approximates a circle or ellipse of the given size.
-//   When called as a function, returns a 2D list of points (path) for a polygon that approximates a circle or ellipse of the given size.
+//   When called as a module, creates a 2D polygon that approximates an ellipse of the given size.
+//   When called as a function, returns a 2D list of points (path) for a polygon approximating the specified ellipse. 
 //   By default the point list or shape is the same as the one you would get by scaling the output of {{circle()}}, but with this module your
-//   attachments to the ellipse will retain their dimensions, whereas scaling a circle with attachments will also scale the attachments.
-//   If you set `uniform` to true then you will get a polygon with congruent sides whose vertices lie on the ellipse.  The `circum` option
-//   requests a polygon that circumscribes the requested ellipse (so the specified ellipse will fit into the resulting polygon).  Note that
-//   you cannot gives `circum=true` and `uniform=true`.  
+//   attachments to the ellipse retain their dimensions, whereas scaling a circle with attachments also scales the attachments.
+//   The `circum` option requests a polygon that circumscribes the requested ellipse (so the specified ellipse fit into the resulting polygon). 
+//   With `uniform=true` to you get a polygon with congruent sides.
+//   .
+//   When `realign=false` the shape appears with its first vertex on the X+ axis and points moving clockwise from there.
+//   If `realign=true` then the midpoint of an edge is on the X+ axis and the first point of the polygon is below the X+ axis.
+//   If `$fn` is a multiple of four and `circum=true` then the only possible result in the non-circular case is a polygon with
+//   vertices on each axis, so `realign` cannot be set to `true` in this case.  (The realigned case results in an overdetermined set of constraints.)
+//   This means that when `$fn` is a multiple of four and `circum=true` the points on the axes are always larger than the true shape.  
+//   .
+//   In the remaining cases, `realign` is false when `circum` is false, true if `circum` is true.  This means that in these cases, when
+//   `$fn` is a multiple of four the ellipse has exactly correct dimensions on the X and Y axes with the default `realign`,
+//   and it also means that circles match "octa" style spheroids on any of the coordinate planes
+//   .
+//   For circles, `realign` just rotates the circle.  But for noncircular ellipses with `uniform=true` 
+//   setting `realign=true` completely changes the shape compared to `realign=false`.
+//   .
+//   When both `circum` and `uniform` are true:
+//   * When the number of sides is a multiple of 4 circumscribing polygons always exists, but the solutions have a vertex on each axis so `realign` does not apply.  The returne polygone is chosen to limit collinearity of the polygon's edges.  
+//   * When the number of sides is of the form $4k+2$ the desired polygon does not exist for extreme ellipses, and you will get an error in this situation.
+//   * If `$fn` is not given, the number of sides is forced to a multiple of 4 when realign is not given (which ensures that you always get a result), or the form 4k+2 if `realign=true` (since otherwise you cannot realign).  
 // Arguments:
-//   r = Radius of the circle or pair of semiaxes of ellipse 
+//   r = Radius of the circle or pair of semiaxes of ellipse. Default: 1
 //   ---
-//   d = Diameter of the circle or a pair giving the full X and Y axis lengths.  
-//   realign = If false starts the approximate ellipse with a point on the X+ axis.  If true the midpoint of a side is on the X+ axis and the first point of the polygon is below the X+ axis.  This can result in a very different polygon when $fn is small.  Default: false
-//   uniform = If true, the polygon that approximates the circle will have segments of equal length.  Only works if `circum=false`.  Default: false
-//   circum = If true, the polygon that approximates the circle will be upsized slightly to circumscribe the theoretical circle.  If false, it inscribes the theoretical circle.  If this is true then `uniform` must be false.  Default: false
+//   d = Diameter of the circle or a pair giving the width and height of the ellipse.
+//   realign = If false a vertex is on the X+ axis.  If true the midpoint of an edge is on the X+ axis.  Default: true if `circum=true` and `uniform=false`, otherwise false +++
+//   uniform = If true, the polygon that approximates the ellipse will have segments of equal length.  Default: false +++
+//   circum = If true, the polygon that approximates the ellipse will circumscribe the ideal ellipse.  If false, it inscribes the ideal ellipse.  Default: false +++
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Example(2D): By Radius
 //   ellipse(r=25);
 // Example(2D): By Diameter
-//   ellipse(d=50);
+//   ellipse(d=[50,40]);
 // Example(2D): Anchoring
-//   ellipse(d=50, anchor=FRONT);
+//   ellipse(d=[50,60], anchor=FRONT);
 // Example(2D): Spin
-//   ellipse(d=50, anchor=FRONT, spin=45);
-// Example(NORENDER): Called as Function
+//   ellipse(d=[50,60], anchor=FRONT, spin=45);
+// Example(2D): Called as Function
 //   path = ellipse(d=50, anchor=FRONT, spin=45);
-// Example(2D,NoAxes): Uniformly sampled hexagon at the top, regular non-uniform one at the bottom
+//   stroke(path,closed=true);
+// Example(2D,NoAxes,Med): Uniformly sampled hexagon at the top, regular non-uniform one at the bottom
 //   r=[10,3];
-//   ydistribute(7){
+//   ydistribute(9){
 //     union(){
 //       stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
 //       stroke([ellipse(r=r, $fn=6)],width=0.2,color="red");
@@ -385,9 +401,9 @@ module circle(r, d, points, corner, anchor=CENTER, spin=0) {
 //       stroke([ellipse(r=r, $fn=6,uniform=true)],width=0.2,color="red");
 //     }
 //   }
-// Example(2D,NoAxes): The realigned hexagons are even more different
+// Example(2D,NoAxes,Med): The realigned hexagons are even more different
 //   r=[10,3];
-//   ydistribute(7){
+//   ydistribute(9){
 //     union(){
 //       stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
 //       stroke([ellipse(r=r, $fn=6,realign=true)],width=0.2,color="red");
@@ -397,9 +413,9 @@ module circle(r, d, points, corner, anchor=CENTER, spin=0) {
 //       stroke([ellipse(r=r, $fn=6,realign=true,uniform=true)],width=0.2,color="red");
 //     }
 //   }
-// Example(2D,NoAxes): For odd $fn the result may not look very elliptical:
+// Example(2D,NoAxes,Med): For odd $fn the result may not look very elliptical:
 //    r=[10,3];
-//    ydistribute(7){
+//    ydistribute(9){
 //      union(){
 //        stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
 //        stroke([ellipse(r=r, $fn=5,realign=false)],width=0.2,color="red");
@@ -409,9 +425,9 @@ module circle(r, d, points, corner, anchor=CENTER, spin=0) {
 //        stroke([ellipse(r=r, $fn=5,realign=false,uniform=true)],width=0.2,color="red");
 //      }
 //    }
-// Example(2D,NoAxes): The same ellipse, turned 90 deg, gives a very different result:
+// Example(2D,NoAxes,Med): The same ellipse, turned 90 deg, gives a very different result:
 //   r=[3,10];
-//   xdistribute(9){
+//   xdistribute(13){
 //     union(){
 //       stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
 //       stroke([ellipse(r=r, $fn=5,realign=false)],width=0.2,color="red");
@@ -421,18 +437,72 @@ module circle(r, d, points, corner, anchor=CENTER, spin=0) {
 //       stroke([ellipse(r=r, $fn=5,realign=false,uniform=true)],width=0.2,color="red");
 //     }
 //   }
-module ellipse(r, d, realign=false, circum=false, uniform=false, anchor=CENTER, spin=0)
+// Example(2D,NoScales,Med): A circumscribed ellipse with equal sides.  When `$fn` is a multiple of 4 there are vertices on all four axes.
+//   r=[10,3];
+//   ellipse(r=r, $fn=100);
+//   stroke([ellipse(r=r, $fn=12,circum=true,uniform=true)],width=0.15,color="blue",dots=true);
+// Example(2D,NoAxes,Med): Uniform (top) and non-uniform (bottom) circumscribed polygons.  (We set `realign=false` for the non-uniform case to get matching pointy polygons.)
+//   r=[10,4];
+//   ydistribute(10){
+//     union(){
+//       ellipse(r=r, $fn=100);
+//       stroke([ellipse(r=r, $fn=8,circum=true,realign=false)],width=0.15,color="red");
+//     }
+//     union(){
+//       ellipse(r=r, $fn=100);
+//       stroke([ellipse(r=r, $fn=8,circum=true,uniform=true)],width=0.15,color="red");
+//     }
+//   }
+// Example(2D,NoScales,Med): With $4k+2$ sides, `realign` selects between two different shapes
+//   r=[10,7];
+//   ydistribute(18){
+//     union(){
+//       stroke([ellipse(r=r, $fn=100)],width=0.2,color="blue");
+//       stroke([ellipse(r=r, $fn=6,circum=true,uniform=true)],width=0.2,color="red");
+//     }
+//     union(){
+//       stroke([ellipse(r=r, $fn=100)],width=0.2,color="blue");
+//       stroke([ellipse(r=r, $fn=6,realign=true,circum=true,uniform=true)],width=0.2,color="red");
+//     }
+//   }
+// Example(2D,NoAxes,Med): An odd number of sides, with `realign` false (left) and true (right)
+//   r=[8,10];
+//   xdistribute(20){
+//     union(){
+//       stroke([ellipse(r=r, $fn=100)],width=0.2,color="blue");
+//       stroke([ellipse(r=r, $fn=5,circum=true,uniform=true)],width=0.25,color="red");
+//     }
+//     union(){
+//       stroke([ellipse(r=r, $fn=100)],width=0.2,color="blue");
+//       stroke([ellipse(r=r, $fn=5,realign=true,circum=true,uniform=true)],width=0.25,color="red");
+//     }
+//   }
+// Example(2D,NoAxes,Med): When `$fn` is not given, but `circum=true`, the number of sides is chosen to be a multiple of 4, which works even for this elongated ellipse
+//   r=[20,8];
+//   stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
+//   stroke([ellipse(r=r, $fa=50, $fs=1,circum=true,uniform=true)],width=0.25,color="red",dots=true);
+// Example(2D,NoAxes,Med): If you give `realign=true` without giving `$fn` then the side count is of the form 4k+2 and the above example has no solution.  Choosing a slightly less elongated ellipse gives a result.  The sides are nearly coplanar, which is why the solution fails for skinnier ellipses.  
+//   r=[20,10];
+//   stroke([ellipse(r=r, $fn=100)],width=0.1,color="blue");
+//   stroke([ellipse(r=r, $fa=50, $fs=1,circum=true,uniform=true,realign=true)],width=0.25,color="red",dots=true);
+
+module ellipse(r, _named, d, realign, circum=false, uniform=false, anchor=CENTER, spin=0)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
+    realign = assert(is_bool(circum))
+              default(realign,circum && !uniform);
     r = force_list(get_radius(r=r, d=d, dflt=1),2);
-    dummy = assert(is_vector(r,2) && all_positive(r), "Invalid radius or diameter for ellipse");
-    sides = segs(max(r));
+    dummy = assert(is_bool(realign))
+            assert(is_vector(r,2) && all_positive(r), "Invalid radius or diameter for ellipse");
+    path = uniform? ellipse(r=r, realign=realign, circum=circum, uniform=true) : undef;
+    // circum+uniform may use more sides than segs() gives
+    sides = uniform? len(path) : segs(max(r));
     sc = circum? (1 / cos(180/sides)) : 1;
     rx = r.x * sc;
     ry = r.y * sc;
     attachable(anchor,spin, two_d=true, r=[rx,ry]) {
         if (uniform) {
-            check = assert(!circum, "Circum option not allowed when \"uniform\" is true");
-            polygon(ellipse(r,realign=realign, circum=circum, uniform=true));
+            polygon(path);
         }
         else if (rx < ry) {
             xscale(rx/ry) {
@@ -463,7 +533,7 @@ function _ellipse_refine(a,b,N, _theta=[]) =
        meanlen = mean(lenlist),
        error = lenlist/meanlen
    )
-   all_equal(error,EPSILON) ? pts
+   all_equal(error,_EPSILON) ? pts
    :
    let(
         dtheta = [each deltas(_theta),
@@ -487,7 +557,7 @@ function _ellipse_refine_realign(a,b,N, _theta=[],i=0) =
        meanlen = mean(lenlist),
        error = lenlist/meanlen
    )
-   all_equal(error,EPSILON) ? pts
+   all_equal(error,_EPSILON) ? pts
    :
    let(
         dtheta = [each deltas(_theta),
@@ -499,22 +569,133 @@ function _ellipse_refine_realign(a,b,N, _theta=[],i=0) =
    )
    _ellipse_refine_realign(a,b,N,adjusted, i+1);
 
+                             
+// Circumscribed polygon with congruent sides.  The path is clockwise.
+// If realign is false the first point is on X+, and if true it is just
+// below X+ with the midpoint of an edge on X+.
+function _ellipse_circum_uniform(r, realign) =
+    assert(is_bool(realign))
+    let(
+        circle = approx(r.x, r.y),
+        sides  = segs(max(r)),
+        N      = $fn>0 ? sides
+               : realign && !circle ? quantup(sides-2, 4) + 2
+               : quantup(sides, 4)
+    )
+    circle ?
+        let(
+            R      = r.x / cos(180/N),
+            offset = realign? 180/N : 0
+        )
+        [for(i=[0:1:N-1]) let(a=360-offset-i*360/N) R*[cos(a), sin(a)]]
+  : N%4==0 ?
+        assert(!realign, str("realign=true is not supported for a noncircular ellipse with circum=true, uniform=true and a multiple of 4 sides (", N, ")"))
+        let( path = _ellipse_circum_uniform_4k(r.x, r.y, N) )
+        assert(is_def(path), str("No equal-sided circumscribed polygon found with ", N, " sides for r=", r))
+        path
+  : let(
+        odd  = N%2==1,
+        // for 4k+2 the realigned shape is the rotation of the solution with the axes swapped
+        swap = realign && !odd,
+        path = swap ? _ellipse_circum_uniform_vertex(r.y, r.x, N)
+                    : _ellipse_circum_uniform_vertex(r.x, r.y, N)
+    )
+    assert(is_def(path), str("No equal-sided circumscribed polygon found with ", N, " sides, realign=", realign, " for r=", r,
+                             odd ? ".  Try a different number of sides, such as a multiple of 4 with realign=false."
+                                 : ".  Try changing realign, or use a multiple of 4 sides with realign=false."))
+    !realign ? path
+  : odd ? list_rotate(reverse(xflip(path)), -(N+1)/2)
+  : list_rotate(zrot(90, path), (N+2)/4);
 
 
-function ellipse(r, d, realign=false, circum=false, uniform=false, anchor=CENTER, spin=0) =
+// N odd or N=4k+2, with a vertex on X+.  Returns undef if there is no solution.
+// Tangent points are [a cos(t), b sin(t)] and delta is half the step in t to
+// the next one.  March from the side centered on an axis, solving for length L.
+function _ellipse_circum_uniform_vertex(a, b, N) =
+    let(
+        odd    = N%2==1,
+        m      = odd ? (N+1)/2 : (N+2)/4,  // number of tangent points solved for
+        start  = odd ? 180 : 90,           // parameter of the centered side
+        finish = odd ? 360 : 180,          // parameter of the end vertex
+        w0     = odd ? b : a,              // w(start)
+        // [t_i, delta_i] pairs; continues through negative deltas
+        tangents_pts = function(L)
+            [ for( i=0, t=start, d=atan(L/(2*w0));
+                   i<m;
+                   i=i+1, t=t+2*d,
+                   d=atan(L/norm([a*sin(t), b*cos(t)]) - tan(d)) )
+                [t,d] ],
+        err    = function(L) sum(last(tangents_pts(L))) - finish,
+        circ   = PI*(3*(a+b) - sqrt((3*a+b)*(a+3*b))),
+        L      = root_find(err, circ/N, (N==3 ? 6 : 3)*circ/N, 1e-12),
+        tpts   = tangents_pts(L)
+    )
+    min(column(tpts,1)) <= 1e-7 ? undef :
+    let(
+        // vertex i follows tangent point i
+        V = [for(p=tpts) let(t=sum(p)) [a*cos(t), b*sin(t)] / cos(p[1])],
+        Q = [each list_head(V), [last(V).x, 0]],   // end vertex is on the X axis
+        // reflect across the X axis: whole polygon (odd N) or half (4k+2)
+        H = concat(Q, yflip(reverse(list_head(Q)))),
+        P = odd ? H : concat(H, -H)                // counterclockwise
+    )
+    // reverse to clockwise and rotate the X+ vertex to the front
+    list_rotate(reverse(P), odd ? m-1 : N/2-m);
+
+
+// N=4k, with vertices on all four axes.  Returns undef if there is no solution.
+// The one parameter family is fixed by setting the half-gap h at the minor axis
+// vertex equal to its neighbor, which gives L, and then marching to the major axis.
+function _ellipse_circum_uniform_4k(a, b, N) =
+    let(
+        k      = N/4,
+        major  = max(a,b),                 // solve with the major axis on X
+        minor  = min(a,b),
+        w      = function(t) norm([major*sin(t), minor*cos(t)]),
+        // [t_i, delta_(i-1)] for i=k down to 1
+        tangents_pts = function(h)
+            let( L = 2*tan(h)*w(90-h) )
+            [ for( i=0, t=90-h, d=h;
+                   i<k;
+                   i=i+1, t=t-2*d, d=atan(L/w(t) - tan(d)) )
+                [t,d] ],
+        // the march must end with the first tangent point at delta_0
+        err    = function(h) let( p = last(tangents_pts(h)) ) p[0] - p[1],
+        h      = root_find(err, 0.5*180/N, 1.01*180/N, 1e-12),
+        tpts   = tangents_pts(h)
+    )
+    min(column(tpts,1)) <= 1e-7 ? undef :
+    let(
+        // vertices 0..k-1, from the X axis toward the Y axis
+        V = reverse([for(p=tpts) let(t=p[0]-p[1])
+                        [major*cos(t), minor*sin(t)] / cos(p[1])]),
+        Q = [[V[0].x, 0], each list_tail(V), [0, minor/cos(h)]],
+        // swap the axes back if the major axis is Y
+        R = a>=b ? Q : reverse([for(p=Q) [p.y, p.x]]),
+        H = concat(R, xflip(reverse(list_head(R)))),   // upper half
+        P = concat(list_head(H), -list_head(H))        // counterclockwise
+    )
+    list_rotate(reverse(P), -1);                       // clockwise from X+
+
+
+function ellipse(r, _named, d, realign, circum=false, uniform=false, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
+    assert(is_bool(circum))
     let(
         r = force_list(get_radius(r=r, d=d, dflt=1),2),
-        sides = segs(max(r))
+        sides = segs(max(r)),
+        realign = default(realign, circum && !uniform)
     )
+    assert(is_bool(realign))  
     assert(all_positive(r), "All components of the radius must be positive.")
     uniform
-      ? assert(!circum, "Circum option not allowed when \"uniform\" is true")
-        reorient(anchor,spin,
-            two_d=true, r=[r.x,r.y],
-            p=realign
-              ? reverse(_ellipse_refine_realign(r.x,r.y,sides))
-              : reverse_polygon(_ellipse_refine(r.x,r.y,sides))
+      ? let(
+            path = circum? _ellipse_circum_uniform(r, realign)
+                 : realign? reverse(_ellipse_refine_realign(r.x,r.y,sides))
+                 : reverse_polygon(_ellipse_refine(r.x,r.y,sides)),
+            sc = circum? (1 / cos(180/len(path))) : 1
         )
+        reorient(anchor,spin, two_d=true, r=[r.x,r.y]*sc, p=path)
       : let(
             offset = realign? 180/sides : 0,
             sc = circum? (1 / cos(180/sides)) : 1,
@@ -528,6 +709,8 @@ function ellipse(r, d, realign=false, circum=false, uniform=false, anchor=CENTER
         ) reorient(anchor,spin, two_d=true, r=[rx,ry], p=pts);
 
 
+
+
 // Section: Polygons
 
 // Function&Module: regular_ngon()
@@ -536,14 +719,16 @@ function ellipse(r, d, realign=false, circum=false, uniform=false, anchor=CENTER
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: debug_polygon(), circle(), pentagon(), hexagon(), octagon(), ellipse(), star()
 // Usage:
-//   regular_ngon(n, r|d=|or=|od=, [realign=]) [ATTACHMENTS];
-//   regular_ngon(n, ir=|id=, [realign=]) [ATTACHMENTS];
-//   regular_ngon(n, side=, [realign=]) [ATTACHMENTS];
+//   regular_ngon(n, r|d=|or=|od=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
+//   regular_ngon(n, ir=|id=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
+//   regular_ngon(n, side=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
+// Usage: As a Function
+//   path = regular_ngon(...);
 // Description:
 //   When called as a function, returns a 2D path for a regular N-sided polygon.
 //   When called as a module, creates a 2D regular N-sided polygon.
 // Arguments:
-//   n = The number of sides.
+//   n = The number of sides. Default: 6
 //   r/or = Outside radius, at points.
 //   ---
 //   d/od = Outside diameter, at points.
@@ -581,7 +766,8 @@ function ellipse(r, d, realign=false, circum=false, uniform=false, anchor=CENTER
 //   regular_ngon(n=5, od=100, rounding=20, $fn=20);
 // Example(2D): Called as Function
 //   stroke(closed=true, regular_ngon(n=6, or=30));
-function regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0, _mat, _anchs) =
+function regular_ngon(n=6, r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0, _mat, _anchs) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(is_int(n) && n>=3)
     assert(is_undef(align_tip) || is_vector(align_tip))
     assert(is_undef(align_side) || is_vector(align_side))
@@ -605,7 +791,7 @@ function regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false
             ),
         path4 = rounding==0? ellipse(r=r, $fn=n) : (
             let(
-                steps = floor(segs(r)/n),
+                steps = max(2,floor(segs(r)/n)),
                 step = 360/n/steps,
                 path2 = [
                     for (i = [0:1:n-1]) let(
@@ -636,7 +822,8 @@ function regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false
     ) reorient(anchor,spin, two_d=true, path=path, extent=false, p=path, anchors=anchors);
 
 
-module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) {
+module regular_ngon(n=6, r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     sc = 1/cos(180/n);
     ir = is_finite(ir)? ir*sc : undef;
     id = is_finite(id)? id*sc : undef;
@@ -677,9 +864,9 @@ module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false, 
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: circle(), regular_ngon(), hexagon(), octagon(), ellipse(), star()
 // Usage:
-//   pentagon(or|od=, [realign=], [align_tip=|align_side=]) [ATTACHMENTS];
-//   pentagon(ir=|id=, [realign=], [align_tip=|align_side=]) [ATTACHMENTS];
-//   pentagon(side=, [realign=], [align_tip=|align_side=]) [ATTACHMENTS];
+//   pentagon(or|od=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
+//   pentagon(ir=|id=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
+//   pentagon(side=, [realign=], [rounding=], [align_tip=|align_side=]) [ATTACHMENTS];
 // Usage: as function
 //   path = pentagon(...);
 // Description:
@@ -723,12 +910,16 @@ module regular_ngon(n=6, r, d, or, od, ir, id, side, rounding=0, realign=false, 
 //   pentagon(od=100, rounding=20, $fn=20);
 // Example(2D): Called as Function
 //   stroke(closed=true, pentagon(or=30));
-function pentagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+function pentagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     regular_ngon(n=5, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin);
 
 
-module pentagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+module pentagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     regular_ngon(n=5, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin) children();
+}
 
 
 // Function&Module: hexagon()
@@ -784,12 +975,16 @@ module pentagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip
 //   hexagon(od=100, rounding=20, $fn=20);
 // Example(2D): Called as Function
 //   stroke(closed=true, hexagon(or=30));
-function hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+function hexagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     regular_ngon(n=6, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin);
 
 
-module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+module hexagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     regular_ngon(n=6, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin) children();
+}
 
 
 // Function&Module: octagon()
@@ -798,9 +993,9 @@ module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip,
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: circle(), regular_ngon(), pentagon(), hexagon(), ellipse(), star()
 // Usage: As Module
-//   octagon(r/or, [realign=], [align_tip=|align_side=], [rounding=], ...) [ATTACHMENTS];
-//   octagon(d=/od=, ...) [ATTACHMENTS];
-//   octagon(ir=/id=, ...) [ATTACHMENTS];
+//   octagon(r|or=, [realign=], [align_tip=|align_side=], [rounding=], ...) [ATTACHMENTS];
+//   octagon(d=|od=, ...) [ATTACHMENTS];
+//   octagon(ir=|id=, ...) [ATTACHMENTS];
 //   octagon(side=, ...) [ATTACHMENTS];
 // Usage: As Function
 //   path = octagon(...);
@@ -809,6 +1004,7 @@ module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip,
 //   When called as a module, creates a 2D regular octagon.
 // Arguments:
 //   r/or = Outside radius, at points.
+//   ---
 //   d/od = Outside diameter, at points.
 //   ir = Inside radius, at center of sides.
 //   id = Inside diameter, at center of sides.
@@ -844,12 +1040,16 @@ module hexagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip,
 //   octagon(od=100, rounding=20, $fn=20);
 // Example(2D): Called as Function
 //   stroke(closed=true, octagon(or=30));
-function octagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+function octagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     regular_ngon(n=8, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin);
 
 
-module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+module octagon(r, _named, d, or, od, ir, id, side, rounding=0, realign=false, align_tip, align_side, anchor=CENTER, spin=0)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     regular_ngon(n=8, r=r, d=d, or=or, od=od, ir=ir, id=id, side=side, rounding=rounding, realign=realign, align_tip=align_tip, align_side=align_side, anchor=anchor, spin=spin) children();
+}
 
 
 // Function&Module: right_triangle()
@@ -884,7 +1084,8 @@ module octagon(r, d, or, od, ir, id, side, rounding=0, realign=false, align_tip,
 // Example(2D): Named Anchors
 //   right_triangle([80,30], center=true)
 //       show_anchors(std=false);
-function right_triangle(size=[1,1], center, anchor, spin=0) =
+function right_triangle(size=[1,1], center, _named, anchor, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         size = is_num(size)? [size,size] : size,
         anchor = get_anchor(anchor, center, [-1,-1], [-1,-1])
@@ -898,11 +1099,12 @@ function right_triangle(size=[1,1], center, anchor, spin=0) =
         ]
     ) reorient(anchor,spin, two_d=true, size=[size.x,size.y], anchors=anchors, p=path);
 
-module right_triangle(size=[1,1], center, anchor, spin=0) {
+module right_triangle(size=[1,1], center, _named, anchor, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     size = is_num(size)? [size,size] : size;
     anchor = get_anchor(anchor, center, [-1,-1], [-1,-1]);
     check = assert(is_vector(size,2), "Size must be a scalar or 2-vector");
-    path = right_triangle(size, anchor="origin");
+    path = right_triangle(size=size, anchor="origin");
     anchors = [
         named_anchor("hypot", CTR, unit([size.y,size.x])),
     ];
@@ -1003,7 +1205,8 @@ function _trapezoid_dims(h,w1,w2,shift,ang) =
 
 
 
-function trapezoid(h, w1, w2, ang, shift, chamfer=0, rounding=0, flip=false, anchor=CENTER, spin=0,atype="box", _return_override, angle) =
+function trapezoid(h, w1, w2, _named, ang, shift, chamfer=0, rounding=0, flip=false, anchor=CENTER, spin=0,atype="box", _return_override, angle) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(is_undef(angle), "The angle parameter has been replaced by ang, which specifies trapezoid interior angle")
     assert(is_undef(h) || is_finite(h))
     assert(is_undef(w1) || is_finite(w1))
@@ -1104,7 +1307,8 @@ function trapezoid(h, w1, w2, ang, shift, chamfer=0, rounding=0, flip=false, anc
 
 
 
-module trapezoid(h, w1, w2, ang, shift, chamfer=0, rounding=0, flip=false, anchor=CENTER, spin=0, atype="box", angle) {
+module trapezoid(h, w1, w2, _named, ang, shift, chamfer=0, rounding=0, flip=false, anchor=CENTER, spin=0, atype="box", angle) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     path_over = trapezoid(h=h, w1=w1, w2=w2, ang=ang, shift=shift, chamfer=chamfer, rounding=rounding,
                           flip=flip, angle=angle,atype=atype,anchor="origin",_return_override=true);
     path=path_over[0];
@@ -1145,9 +1349,9 @@ module trapezoid(h, w1, w2, ang, shift, chamfer=0, rounding=0, flip=false, ancho
 //   d/od = The diameter to the tips of the star.
 //   id = The diameter to the inner corners of the star.
 //   step = Calculates the radius of the inner star corners by virtually drawing a straight line `step` tips around the star.  2 <= step < n/2
-//   realign = If false, vertex 0 will lie on the X+ axis.  If true then the midpoint of the last edge will lie on the X+ axis, and vertex 0 will be below the X axis.    Default: false
-//   align_tip = If given as a 2D vector, rotates the whole shape so that the first star tip points in that direction.  This occurs before spin.
-//   align_pit = If given as a 2D vector, rotates the whole shape so that the first inner corner is pointed towards that direction.  This occurs before spin.
+//   realign = If false, the shape starts with a star point on the X+ axis.  If true then a star pit (the last vertex) will be on the X+ axis and the first vertex will be a point below the X+ axis.  Default: false
+//   align_tip = If given as a 2D vector, rotates the whole shape so that the first star tip points in that direction.  This occurs before spin.  If realign is true this aligns a pit instead. 
+//   align_pit = If given as a 2D vector, rotates the whole shape so that the first inner corner is pointed towards that direction.  This occurs before spin.  If realign is true this aligns a tip instead.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   atype = Choose "hull" or "intersect" anchor methods.  Default: "hull"
@@ -1172,7 +1376,8 @@ module trapezoid(h, w1, w2, ang, shift, chamfer=0, rounding=0, flip=false, ancho
 //           stroke([[0,0],[0,7]], endcap2="arrow2");
 // Example(2D): Called as Function
 //   stroke(closed=true, star(n=5, r=50, ir=25));
-function star(n, r, ir, d, or, od, id, step, realign=false, align_tip, align_pit, anchor=CENTER, spin=0, atype="hull", _mat, _anchs) =
+function star(n, r, ir, _named, d, or, od, id, step, realign=false, align_tip, align_pit, anchor=CENTER, spin=0, atype="hull", _mat, _anchs) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     assert(in_list(atype, _ANCHOR_TYPES), "Anchor type must be \"hull\" or \"intersect\"")  
     assert(is_undef(align_tip) || is_vector(align_tip))
     assert(is_undef(align_pit) || is_vector(align_pit))
@@ -1218,7 +1423,8 @@ function star(n, r, ir, d, or, od, id, step, realign=false, align_tip, align_pit
     ) reorient(anchor,spin, two_d=true, path=path, p=path, extent=atype=="hull", anchors=anchors);
 
 
-module star(n, r, ir, d, or, od, id, step, realign=false, align_tip, align_pit, anchor=CENTER, spin=0, atype="hull") {
+module star(n, r, ir, _named, d, or, od, id, step, realign=false, align_tip, align_pit, anchor=CENTER, spin=0, atype="hull") {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     checks =
         assert(in_list(atype, _ANCHOR_TYPES), "Anchor type must be \"hull\" or \"intersect\"")
         assert(is_undef(align_tip) || is_vector(align_tip))
@@ -1234,7 +1440,7 @@ module star(n, r, ir, d, or, od, id, step, realign=false, align_tip, align_pit, 
         );
     anchors = [
         for (i = [0:1:n-1]) let(
-            a1 = 360 - i*360/n - (realign? 180/n : 0),
+            a1 = 360 - i*360/n,
             a2 = a1 - 180/n,
             a3 = a1 - 360/n,
             p1 = apply(mat, polar_to_xy(r,a1)),
@@ -1341,9 +1547,12 @@ module jittered_poly(path, dist=1/512) {
 //   the result will be the full, untruncated shape.  You can set `cap_h` smaller than the radius to produce a truncated circle.  The segments of the round section of the teardrop 
 //   are the same as a circle or cylinder with matching `$fn` when rotated 90 degrees.  The number of facets in the teardrop is only approximately
 //   equal to `$fn`, and may also change if you set `realign=true`, which adjusts the facets so the bottom of the teardrop has a flat base.  
-//   If `$fn` is a multiple of four then the teardrop will reach its extremes on all four axes.  The circum option
-//   produces a teardrop that circumscribes the circle; in this, `realign=true` produces a teardrop that meets its internal extremes
-//   on the axes.  You can add a bottom corner using the `bot_corner` parameter, which specifies the length that the corner protrudes from the ideal circle.
+//   If `$fn` is a multiple of four then the teardrop will always reach its extremes on all four axes.  The `circum` option
+//   produces a teardrop that circumscribes the circle.  Unlike {{cyl()}} and {{ellipse()}}, the default for `realign` is always false for teardrops.  This is to
+//   optimize for 3d printing, where it's best to have a corner at the bottom when `circum=true` to ensure space for the hole.  To be certain of sufficient
+//   space you can add a bottom corner using the `bot_corner` parameter, which specifies the length that the corner protrudes from the ideal circle.
+//   .
+//   When `circum` and `realign` have the same values a teardrop and {{cyl()}} or {{ellipse()}} will have edges that match each other.  
 // Usage: As Module
 //   teardrop2d(r/d=, [ang], [cap_h], [circum=], [realign=], [bot_corner=]) [ATTACHMENTS];
 // Usage: As Function
@@ -1356,7 +1565,7 @@ module jittered_poly(path, dist=1/512) {
 //   d = diameter of circular portion of bottom. (Use instead of r)
 //   circum = if true, create a circumscribing teardrop.  Default: false
 //   bot_corner = create a bottom corner the specified distance below the given radius.  Default: 0
-//   realign = if true, change whether bottom of teardrop is a point or a flat.  Default: false
+//   realign = if true, bottom of teardrop is flat; if false, bottom of teardrop is a point.  Default: false
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Example(2D): Typical Shape
@@ -1368,8 +1577,9 @@ module jittered_poly(path, dist=1/512) {
 // Example(2D): Add bottom corner.  Here the bottom corner is quite large.  Guidance for 3d printing suggests that `bot_corner` should equal the layer thickness.
 //   teardrop2d(r=30, cap_h=35, bot_corner=5);
 
-module teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, bot_corner=0, anchor=CENTER, spin=0)
+module teardrop2d(r, ang=45, cap_h, _named, d, circum=false, realign=false, bot_corner=0, anchor=CENTER, spin=0)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     path = teardrop2d(r=r, d=d, ang=ang, circum=circum, realign=realign, cap_h=cap_h, bot_corner=bot_corner);
     attachable(anchor,spin, two_d=true, path=path, extent=false) {
         polygon(path);
@@ -1380,7 +1590,8 @@ module teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, bot_corner=0
 // _extrapt = true causes the point to be duplicated so a teardrop with no cap
 // has the same point count as one with a cap.  
 
-function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CENTER, spin=0, bot_corner=0, _extrapt=false) =
+function teardrop2d(r, ang=45, cap_h, _named, d, circum=false, realign=false, anchor=CENTER, spin=0, bot_corner=0, _extrapt=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     let(
         r = get_radius(r=r, d=d, dflt=1)
     )  
@@ -1419,7 +1630,7 @@ function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CEN
         fullcircle = ellipse(r=r, realign=realign, circum=circum,spin=90),        
         
         // Chose the point on the circle that is lower than the cap but also creates a segment bigger than
-        // seglen/skipfactor so we don't have a teeny tiny segment at the end of the cap, except for the hexagoin
+        // seglen/skipfactor so we don't have a teeny tiny segment at the end of the cap, except for the hexagon
         // case which is treated specially
         skipfactor = len(fullcircle)==6 ? 15 : 3,
         path = !circum ?
@@ -1428,7 +1639,7 @@ function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CEN
                    each cap,
                    for (p=fullcircle)
                           if (
-                               p.y<last(cap).y-EPSILON
+                               p.y<last(cap).y-_EPSILON
                                  && norm([abs(p.x)-last(cap).x,p.y-last(cap.y)])>seglen/skipfactor
                              ) p,
                    xflip(cap[1]),
@@ -1445,7 +1656,7 @@ function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CEN
                [
                  cap[0],
                  p,
-                 each select(fullcircle,i+1,-i-1-(realign?1:0)),
+                 each select(fullcircle,i+1,-i-1-(realign==true && circum==true?1:0)),
                  xflip(p),
                  if(_extrapt || !pointycap) xflip(cap[0])
                ]
@@ -1479,6 +1690,8 @@ function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CEN
 //   d1 = diameter of the left-hand circle
 //   d2 = diameter of the right-hand circle
 //   D = diameter of the joining arcs
+//   anchor = Translate so anchor point is at origin (0,0,0). See [anchor](attachments.scad#subsection-anchor). Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor. See [spin](attachments.scad#subsection-spin). Default: `0`
 // Named Anchors:
 //   "left" = center of the left circle
 //   "right" = center of the right circle
@@ -1502,7 +1715,8 @@ function teardrop2d(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CEN
 //   r2 = floor(lookup($t, [[0,5], [0.5,30], [1,5]]));
 //   egg(length,r1,r2,R,$fn=180);
 //   color("black") text(str("r2=",r2), size=8, halign="center", valign="center");
-function egg(length, r1, r2, R, d1, d2, D, anchor=CENTER, spin=0) =
+function egg(length, r1, r2, R, _named, d1, d2, D, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     let(
         r1 = get_radius(r1=r1,d1=d1),
         r2 = get_radius(r1=r2,d1=d2),
@@ -1531,9 +1745,10 @@ function egg(length, r1, r2, R, d1, d2, D, anchor=CENTER, spin=0) =
     )
     reorient(anchor, spin, two_d=true, path=path, extent=true, p=path, anchors=anchors);
 
-module egg(length,r1,r2,R,d1,d2,D,anchor=CENTER, spin=0)
+module egg(length,r1,r2,R,_named, d1,d2,D,anchor=CENTER, spin=0)
 {
-  path = egg(length,r1,r2,R,d1,d2,D);
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+  path = egg(length=length,r1=r1,r2=r2,R=R,d1=d1,d2=d2,D=D);
   r1 = get_radius(r1=r1,d1=d1);
   r2 = get_radius(r1=r2,d1=d2);
   anchors = [named_anchor("left", [-length/2+r1,0], BACK, 0),
@@ -1556,13 +1771,16 @@ module egg(length,r1,r2,R,d1,d2,D,anchor=CENTER, spin=0)
 // Usage: ring or partial ring from radius and ring width
 //   region=ring(n, ring_width, r=|d=, [full=], [angle=], [start=]);
 // Usage: ring or partial ring passing through three points
-//   region=ring(n, [ring_width], [r=,d=], points=[P0,P1,P2], [full=]);
+//   region=ring(n, [ring_width], [r=|d=], points=[P0,P1,P2], [full=]);
 // Usage: ring or partial ring from tangent point on segment `[P0,P1]` to the tangent point on segment `[P1,P2]`.
 //   region=ring(n, corner=[P0,P1,P2], r1=|d1=, r2=|d2=, [full=]);
 // Usage: ring or partial ring based on setting a width at the X axis and height above the X axis
 //   region=ring(n, [ring_width], [r=|d=], width=, thickness=, [full=]);
 // Usage: as a module
 //   ring(...) [ATTACHMENTS];
+// Usage: Center and two endpoints
+//   shape = ring(n, ring_width, cp=, points=[P0,P1], [full=], [long=], [cw=], [ccw=]);
+//   shape = ring(n, r=|d=, cp=, points=[P0,P1], [full=], [long=], [cw=], [ccw=]);
 // Description:
 //   If called as a function, returns a region or path for a ring or part of a ring.  If called as a module, creates the corresponding 2D ring or partial ring shape.
 //   The geometry of the ring can be specified using any of the methods supported by {{arc()}}.  If `full` is true (the default) the ring will be complete and the
@@ -1624,8 +1842,9 @@ module egg(length,r1,r2,R,d1,d2,D,anchor=CENTER, spin=0)
 //   stroke(region,width=.25);
 //   color("red") dashed_stroke(path,dashpat=[1.5,1.5],closed=true,width=.25);
 
-module ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickness,start, long=false, full=true, cw=false,ccw=false, anchor=CENTER, spin=0)
+module ring(n,ring_width,_named, r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickness,start, long=false, full=true, cw=false,ccw=false, anchor=CENTER, spin=0)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
   R = ring(n=n,r=r,ring_width=ring_width,r1=r1,r2=r2,angle=angle,d=d,d1=d1,d2=d2,cp=cp,points=points,corner=corner, width=width,thickness=thickness,start=start,
            long=long, full=full, cw=cw, ccw=ccw);
   attachable(anchor,spin,two_d=true,region=is_region(R)?R:undef,path=is_region(R)?undef:R,extent=false) {
@@ -1634,12 +1853,13 @@ module ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickness
   }
 }  
 
-function ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickness,start, long=false, full=true, cw=false,ccw=false) =
+function ring(n,ring_width,_named, r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickness,start, long=false, full=true, cw=false,ccw=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
-        r1 = is_def(r1) ? assert(is_undef(d),"Cannot define r1 and d1")r1
+        r1 = is_def(r1) ? assert(is_undef(d1),"Cannot define r1 and d1")r1
            : is_def(d1) ? d1/2
            : undef,
-        r2 = is_def(r2) ? assert(is_undef(d),"Cannot define r2 and d2")r2
+        r2 = is_def(r2) ? assert(is_undef(d2),"Cannot define r2 and d2")r2
            : is_def(d2) ? d2/2
            : undef,
         r = is_def(r) ? assert(is_undef(d),"Cannot define r and d")r
@@ -1650,7 +1870,7 @@ function ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickne
     assert(is_undef(start) || is_def(angle), "start requires angle")
     assert(is_undef(angle) || !any_defined([thickness,width,points,corner]), "Cannot give angle with points, corner, width or thickness")
     assert(!is_vector(angle,2) || abs(angle[1]-angle[0]) <= 360, "angle gives more than 360 degrees")
-    assert(is_undef(points) || is_path(points,2), str("Points must be a 2d vector",points))
+    assert(is_undef(points) || is_path(points,2) || (is_list(points) && len(points)==1 && is_vector(points[0],2)), str("Points must be a 2d vector",points))
     assert(!any_defined([points,thickness,width]) || num_defined([r1,r2])==0, "Cannot give r1, r2, d1, or d2 with points, width or thickness")
     is_def(width) && is_def(thickness)?
        assert(!any_defined([cp,points,angle,start]), "Can only give 'ring_width', 'r' or 'd' with 'width' and 'thickness'")
@@ -1723,24 +1943,102 @@ function ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickne
      ) new_r>r_actual ? concat(arc2, reverse(arc1)) : concat(arc1,reverse(arc2));
 
 
+
 // Function&Module: glued_circles()
 // Synopsis: Creates a shape of two circles joined by a curved waist.
 // SynTags: Geom, Path
 // Topics: Shapes (2D), Paths (2D), Path Generators, Attachable
 // See Also: circle(), ellipse(), egg(), keyhole()
 // Usage: As Module
-//   glued_circles(r/d=, [spread], [tangent], ...) [ATTACHMENTS];
+//   glued_circles(r/d=, [spread], [r1=/d1=], [r2=/d2=], [tangent=], [bulge=], [width=], [blendR=/blendD=], anchor=, spin=) [ATTACHMENTS];
 // Usage: As Function
-//   path = glued_circles(r/d=, [spread], [tangent], ...);
+//   path = glued_circles(r/d=, [spread], [r1=/d1=], [r2=/d2=], [tangent=], [bulge=], [width=], [blendR=/blendD=], anchor=, spin=) [ATTACHMENTS];
 // Description:
-//   When called as a function, returns a 2D path forming a shape of two circles joined by curved waist.
-//   When called as a module, creates a 2D shape of two circles joined by curved waist.  Uses "hull" style anchoring.  
+//   Computes a shape created by joining two circles with arcs.  The arcs can join the circles to create a convex, egg shape
+//   or they can join the circles to create a concave shape.  The circles being joined are permitted to overlap each other.  
+//   When called a function returns the path describing shape with its first point on the X+ axis.  This module uses "hull" style anchoring.
+//   When the circles are different sizes, the circle on the left has radius `r1` and the right hand circle has radius `r2`, and both
+//   circles always have an exact point on the X axis.  
+//   This construction can join arcs of widely varying radius, so it is better to use `$fa` and `$fs` instead of $fn to specify the number of arc segments.
+//   .
+//   The joining arcs can be specified in four different ways.  You can simply specify the radius of the arc using `blendR=` or `blendD=`.
+//   In this case a positive radius results in a convex shape and a negative radius results in a concave shape.  A forbidden radius range exists
+//   where the requested configuration is impossible; the exact bounds of this range depend on the specific geometry.
+//   When `abs(blendR)` is very large the connection will be nearly a straight line.
+//   .
+//   You can specify the angle of the tangent line at the point where the blending arc meets the left hand circle.  This angle is 
+//   measured between the tangent line and the X- axis, so an angle of zero gives a horizontal tangent, which will produces a straight
+//   joining "arc" if the circles are the same size.  A positive angle will rotate the tangent point to the right around the circle
+//   and a negative one will rotate it around the left.  When the tangent angle approaches -90 the shape approaches a circle that covers the
+//   two circles being joined.  The degenerate case of `tangent=-90` is not permitted.  A maximum legal tangent angle exists that depends on
+//   the geometry.
+//   .
+//   You can specify the `bulge=` parameter, which measures how the blending arc deviates from a straight line.  A positive value means
+//   it deviates by the specified distance to create a convex, bulging shape.  A negative value means it deviates by the specified distance
+//   to create a concave shape.  A value of zero produces a flat connection.
+//   .
+//   Finally you can give `width=`.  When `width` is smaller than either circle diameter it specifies the width of the waist of the shape (the
+//   narrowest point).  In this case the shape is concave.  When `width` is larger than either circle diameter it specifies the maximum width of
+//   shape.  In this case the shape is convex.  The width parameter cannot be in between the diameters of the two circles.  
+// Figure(2D,Med,NoScales,VPD=155.5,VPT=[-5.3,0,0]): This figure shows width and bulge on a concave shape, when width is smaller than the smallest circle or bulge is negative.  The black line shows the flat connection between the two circles, which is the bulge=0 case. 
+//   r1=25;
+//   r2=15;
+//   s=35;
+//   h=7;
+//   $fa=5;$fs=1;
+//   path = glued_circles(r1=r1,r2=r2,spread=s, bulge=-h);
+//   pathflat = glued_circles(r1=r1,r2=r2,spread=s, bulge=0);
+//   stroke(pathflat,width=.5,color="black");
+//   stroke(path,width=.5);
+//   rr=_gs_indent_R(r1,r2,s,h);
+//   pts=circle_circle_intersection( abs(r1+rr),[-s/2,0], abs(r2+rr), [s/2,0]);
+//   cp = pts[rr<0?1:0];
+//   tan_pts = circle_circle_tangents(r1,[-s/2,0],r2,[s/2,0])[0];
+//   dir = unit(zrot(-90,tan_pts[1]-tan_pts[0]));
+//   stroke(tan_pts, width=.1, color="black");
+//   isect = line_intersection([cp,cp+dir], tan_pts, LINE, LINE);
+//   stroke([isect, cp+rr*dir], endcaps="arrow2", width=.5, color="blue");
+//   left(2)back(15)color("blue")text("bulge < 0", size=4,anchor=RIGHT);
+//   width=11.6;
+//   color("green"){
+//     stroke([[cp.x,-width],[cp.x,width]], endcaps="arrow2", width=.5);
+//     fwd(4)right(cp.x+2)text("width", size=4, anchor=LEFT);
+//   }
+// Figure(2D,Med,NoScales,VPD=155.5,VPT=[-5.3,0,0]): This figure shows width and bulge on a convexe shape, when width is larger than the largest circle or bulge is positive.  The black line shows the flat connection between the two circles, which is the bulge=0 case. 
+//    r1=25;
+//    r2=15;
+//    s=35;
+//    h=-5.5;
+//    $fa=5;$fs=1;
+//    path = glued_circles(r1=r1,r2=r2,spread=s, bulge=-h);
+//    pathflat = glued_circles(r1=r1,r2=r2,spread=s, bulge=0);
+//    stroke(pathflat,width=.5,color="black");
+//    stroke(path,width=.5);
+//    rr=_gs_indent_R(r1,r2,s,h);
+//    pts=circle_circle_intersection( abs(r1+rr),[-s/2,0], abs(r2+rr), [s/2,0]);
+//    cp = pts[rr<0?1:0];
+//    tan_pts = circle_circle_tangents(r1,[-s/2,0],r2,[s/2,0])[0];
+//    dir = unit(zrot(-90,tan_pts[1]-tan_pts[0]));
+//    stroke(tan_pts, width=.1, color="black");
+//    isect = line_intersection([cp,cp+dir], tan_pts, LINE, LINE);
+//    stroke([isect, cp+rr*dir], endcaps="arrow2", width=.5, color="blue");
+//    left(3.2)back(12)color("blue")text("bulge > 0", size=4,anchor=LEFT);
+//    width=27;
+//    color("green"){
+//      stroke([[cp.x,-width],[cp.x,width]], endcaps="arrow2", width=.5);
+//      fwd(4)right(cp.x-2)text("width", size=4, anchor=RIGHT);
+//    }  
 // Arguments:
-//   r = The radius of the end circles.
-//   spread = The distance between the centers of the end circles.  Default: 10
-//   tangent = The angle in degrees of the tangent point for the joining arcs, measured away from the Y axis.  Default: 30
+//   r = The radius or diameter of the end circles.
+//   spread = The distance between the centers of the end circles.
 //   ---
+//   tangent = The angle in degrees of the tangent point for the joining arcs, measured away from the X- axis, a positive or negative value.  Default: 30
+//   bulge = Deviation of the blending arc from a straight line connection, positive for a convex shape or negative for a concave shape.
+//   blendR / blendD = The radius or diameter of the blending arc, a positive for a convex shape, negative for a concave shape.  
+//   width = width of the narrowest or widest point of the shape.  A positive value.  
 //   d = The diameter of the end circles.
+//   r1 / d1 = Radius or diameter of left circle.
+//   r2 / d2 = Radius or diameter of right circle.  
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Examples(2D):
@@ -1750,44 +2048,621 @@ function ring(n,ring_width,r,r1,r2,angle,d,d1,d2,cp,points,corner, width,thickne
 //   glued_circles(d=30, spread=30, tangent=-30);
 // Example(2D): Called as Function
 //   stroke(closed=true, glued_circles(r=15, spread=40, tangent=45));
-function glued_circles(r, spread=10, tangent=30, d, anchor=CENTER, spin=0) =
-    let(
-        r = get_radius(r=r, d=d, dflt=10),
-        r2 = (spread/2 / sin(tangent)) - r,
-        cp1 = [spread/2, 0],
-        cp2 = [0, (r+r2)*cos(tangent)],
-        sa1 = 90-tangent,
-        ea1 = 270+tangent,
-        lobearc = ea1-sa1,
-        lobesegs = ceil(segs(r)*lobearc/360),
-        sa2 = 270-tangent,
-        ea2 = 270+tangent,
-        subarc = ea2-sa2,
-        arcsegs = ceil(segs(r2)*abs(subarc)/360),
-        // In the tangent zero case the inner curves are missing so we need to complete the two
-        // outer curves.  In the other case the inner curves are present and endpoint=false
-        // prevents point duplication.  
-        path = tangent==0 ?
-                    concat(arc(n=lobesegs+1, r=r, cp=-cp1, angle=[sa1,ea1]),
-                           arc(n=lobesegs+1, r=r, cp=cp1, angle=[sa1+180,ea1+180]))
-                :
-                    concat(arc(n=lobesegs, r=r, cp=-cp1, angle=[sa1,ea1], endpoint=false),
-                           [for(theta=lerpn(ea2+180,ea2-subarc+180,arcsegs,endpoint=false))  r2*[cos(theta),sin(theta)] - cp2],
-                           arc(n=lobesegs, r=r, cp=cp1, angle=[sa1+180,ea1+180], endpoint=false),
-                           [for(theta=lerpn(ea2,ea2-subarc,arcsegs,endpoint=false))  r2*[cos(theta),sin(theta)] + cp2]),
-        maxx_idx = max_index(column(path,0)),
-        path2 = reverse_polygon(list_rotate(path,maxx_idx))
-    ) reorient(anchor,spin, two_d=true, path=path2, extent=true, p=path2);
+// Example(2D): Circles with different sizes
+//   glued_circles(r1=15, r2=25, spread=40, tangent=30);
+// Example(2D): Setting negative bulge value
+//   $fa=1;$fs=1;
+//   glued_circles(r1=15, r2=25, spread=40, bulge=-4);
+// Example(2D): Setting positive bulge value
+//   $fa=1;$fs=1;
+//   glued_circles(r1=15, r2=25, spread=40, bulge=4);
+// Example(2D): Zero bulge gives a flat connection
+//   glued_circles(r1=15, r2=25, spread=40, bulge=0);
+// Example(2D): Specifying negative blending radius
+//   $fa=1;$fs=1;
+//   glued_circles(r1=25, r2=10, spread=40, blendR=-15);
+// Example(2D): Giving positive blending radius
+//   $fa=1;$fs=1;
+//   glued_circles(r1=25, r2=10, spread=40, blendR=45);
+// Example(2D): Overlapping circles
+//   $fa=1;$fs=1;
+//   glued_circles(r1=25, r2=20, spread=30, blendR=-10);
+// Example(2D): Overlapping circles with no blending arc
+//   glued_circles(r1=25, r2=20, spread=30, blendR=0);
+// Example(2D): Giving a width smaller than either circle diameter
+//   glued_circles(r1=25, r2=10, spread=40, width=8);
+// Example(2D): Giving a width larger than either circle diameter
+//   $fs=1;$fa=1;
+//   glued_circles(r1=25, r2=10, spread=40, width=58);
+// Example(2D): Largest possible concave width is the diameter of the smaller circle
+//   glued_circles(r1=25, r2=10, spread=40, width=20);
+// Example(2D): Smallest possible convex width is the diameter of the larger circle
+//   glued_circles(r1=25, r2=10, spread=40, width=50);
+
+function glued_circles(r, spread, _named, tangent, r1,r2,d,d1,d2, bulge, blendR,blendD, width, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+  let(
+      spread = is_undef(spread) ? echo("In glued_circles: setting spread=10.  This legacy default value is deprecated and will be removed.") 10
+             : spread,
+      r1 = get_radius(r=r,r1=r1,d=d,d1=d1),
+      r2 = get_radius(r=r,r2=r2,d=d,d2=d2),
+      blendR = get_radius(r=blendR, d=blendD)
+  )
+  assert(num_defined([tangent,bulge,blendR,width])<=1, "Can define at most one of tangent, bulge, width, and blendR/blendD")
+  assert(spread>abs(r1-r2), "Spread is too small: one circle is inside the other one")
+  let(
+      tangent = num_defined([tangent,bulge,blendR,width])==0 ?
+                    echo("In glued_circles: setting tangent=30.  This legacy default value is deprecated and will be removed")
+                    echo("Explicitly specify tangent= or instead use bulge=, width= or blendR=") 30 : tangent,
+      cp1 = [-spread/2,0],
+      cp2 = [spread/2,0],
+      blendR = is_def(blendR) ? let(
+                                    max_indent = spread<=r1+r2 ? 0 : -_gs_waist_R(r1,r2,spread,0),
+                                    max_bulge = (r1+r2+spread)/2
+                                )
+                                assert(blendR>max_bulge || blendR<=max_indent,
+                                       str("For this geometry must have blendR <= ",max_indent," or blendR > ",max_bulge," but blendR = ",blendR))
+                                -blendR
+             : is_def(tangent) ? gs_get_tangent_R(r1,r2,spread,tangent)
+             : is_def(width) ? let(
+                                   pts = circle_circle_intersection(r1,cp1,r2,cp2),
+                                   minwidth = len(pts)==0 ? 0 : 2*pts[0].y,
+                                   maxwidth = (r1+r2)+spread
+                               )
+                               assert(width>=minwidth, str("For this geometry must have width >= ",minwidth," but width is ",width))
+                               assert(width<maxwidth, str("For this geometry must have width < ",maxwidth," but width is ",width))
+                               assert(width <= 2*min(r1,r2) || width >= 2*max(r1,r2),"The width parameter cannot be between 2*r1 and 2*r2")
+                               let( fact=width>=2*max(r1,r2) ? -1 : 1)
+                               fact*_gs_waist_R(fact*r1,fact*r2,spread,fact*width)
+             : _gs_indent_R(r1,r2,spread,-bulge),
+      cp_blend = is_finite(blendR) ?
+                     let(
+                        pts=circle_circle_intersection(abs(r1+blendR), cp1, abs(r2+blendR), cp2)
+                     )
+                     pts[blendR<0?0:1]
+               : undef,
+      // The endpoints of the arcs of the left and right circles
+      pts = blendR==0 ? let(    // No joining arc case
+                            result = circle_circle_intersection(r1,cp1,r2,cp2)
+                        )
+                        assert(len(result)!=0, "Circles expected to intersect but don't")
+                        assert(len(result)!=1, "When circles are tangent, must have blendR nonzero")
+                        [result[1],result[1]]
+          : is_finite(blendR) ?
+                 let(
+                     result = [ cp1 + sign(blendR)*r1*unit(cp_blend-cp1),
+                                cp2 + sign(blendR)*r2*unit(cp_blend-cp2)]
+                 )
+                 result
+          : let(           // Flat joint case
+                 tan_pts = circle_circle_tangents(r1,cp1,r2,cp2)
+            )
+            tan_pts[1],
+      botpath = [
+                 each arc(r=r2, cp=cp2, points=[right(r2,cp2),pts[1]],endpoint=false),
+                 if (is_finite(blendR) && blendR!=0)
+                   each arc(r=r2, cp=cp_blend, points=reverse(pts),endpoint=false)
+                 else if (blendR!=0)
+                   pts[1],
+                 each arc(r=r1, cp=cp1, points=[pts[0],left(r1,cp1)], endpoint=false)],
+      toppath = yflip(reverse(botpath)),
+      path = [each botpath, left(r1,cp1), each select(toppath,0,-2)]
+  )
+  reorient(anchor,spin, two_d=true, path=path, extent=true, p=path);
 
 
-module glued_circles(r, spread=10, tangent=30, d, anchor=CENTER, spin=0) {
-    path = glued_circles(r=r, d=d, spread=spread, tangent=tangent);
+module glued_circles(r,spread, _named, tangent, r1,r2,d,d1,d2, bulge, blendR,blendD, width, anchor=CENTER, spin=0)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");  
+    path = glued_circles(r=r, spread=spread, tangent=tangent, r1=r1, r2=r2, d=d, d1=d1, d2=d2,
+                         bulge=bulge, blendR=blendR, blendD=blendD,width=width);
     attachable(anchor,spin, two_d=true, path=path, extent=true) {
         polygon(path);
         children();
     }
 }
 
+
+
+function _gs_waist_R(r1,r2,s,waist) =
+  let(
+       A = (r1^2-r2^2)/2/s+s/2,
+       B = (r1-r2)/s,
+       coefs = [B^2,
+                2*A*B-2*r1+waist,
+                A^2+(waist/2)^2 - r1^2],
+       rts = waist<0 && approx(waist, 2*min(r1,r2))
+                ? [-coefs[1]/2/coefs[0]]
+                : quadratic_roots(coefs,real=true)
+  )
+  min(rts);
+
+function gs_get_tangent_R(r1,r2,s,ang) =
+  let(
+       pts = circle_circle_intersection(r1,[-s/2,0],r2,[s/2,0]),
+       minang = len(pts)==0 ? let( minr=_gs_waist_R(r1,r2,s,0),
+                                   pts=circle_circle_intersection(r1+minr,[-s/2,0], r2+minr, [s/2,0]))
+                              atan2(pts[0].y, pts[0].x+s/2)
+              : atan2(pts[0].y, pts[0].x+s/2),
+       dummy = assert(ang>-90 && ang<=90-minang, 
+                      str("Tangent angle must be > -90 and <= ", 90-minang, " for this geometry but was ",ang)),
+       A = (r1^2-r2^2)/2/s+s/2,
+       B = (r1-r2)/s,
+       flatang = acos(B)
+  )
+  approx(90-ang,flatang,eps=1e-3) ? INF
+  :
+  let(
+       alpha = 90-ang > flatang ? 90+ang : 90-ang,
+       rts = quadratic_roots(B^2-cos(alpha)^2,
+                             2*A*B-2*cos(alpha)^2*r1,
+                             A^2-cos(alpha)^2*r1^2,real=true)
+  )
+  90-ang>flatang ? alpha>=90 ? rts[0] : rts[1]
+                :  alpha<=90 ? rts[0] : rts[1];
+
+
+function _gs_indent_R(r1,r2,s,h) =
+   let(
+        tan_pts = circle_circle_tangents(r1,[-s/2,0],r2,[s/2,0])[0],
+        circ_int = circle_circle_intersection(r1,[-s/2,0],r2,[s/2,0]),
+        minR = h<0 ? -2500 : len(circ_int)==0 ? _gs_waist_R(r1,r2,s,0) : 0,
+        maxR = h>=0 ? 2500 : -(r1+r2+s)/2,
+        dir = unit(zrot(-90,tan_pts[1]-tan_pts[0])),
+        gap = function(rr)
+                 let(
+                     pts=circle_circle_intersection( abs(r1+rr),[-s/2,0], abs(r2+rr), [s/2,0]),
+                     cp = len(pts)==1 ? pts[0] : pts[rr<0?1:0],
+                     isect = line_intersection([cp,cp+dir], tan_pts, LINE, LINE)
+                 )
+                 norm(isect - cp-rr*dir)
+    )
+    h==0 || abs(h) < min(gap(minR),gap(maxR)) ? INF
+    :
+    let(
+        maxh = gap(minR),
+        minh = gap(maxR),
+        dummy = assert(h<0 || h<=maxh, str("For this geometry must have h < ",maxh," but h=",h))
+                assert(h>0 || abs(h)<minh, str("For this geometry must have abs(h) < ",minh," but h=",h)),
+        error = function(r) gap(r)-abs(h),
+        goodR = root_find(error, minR, maxR, tol=1e-7)
+    )
+    goodR;
+
+
+
+// Function&Module: semicircle()
+// Synopsis: Creates a semicircle with optional roundings or chamfers
+// SynTags: Geom, Path
+// Topics: Shapes (2D), Paths (2D), Path Generators, Attachable, Rounding, Chamfers
+// See Also: circle(), arc(), hemicyl(), teardrop2d()
+// Usage: As a Module
+//   semicircle(r, [anchor=], [spin=]) [ATTACHMENTS];
+//   semicircle(d=, ...) [ATTACHMENTS];
+// Usage: As a Function
+//   path = semicircle(r|d=, ...);
+// Usage: Other Circular Segments
+//   semicircle(r|d=, thickness=, ...);
+//   semicircle(r|d=, width=, [long=], ...);
+//   semicircle(r|d=, angle=, ...);
+//   semicircle(angle=, width=, ...);
+//   semicircle(angle=, thickness=, ...);
+//   semicircle(width=, thickness=, ...);
+// Usage: Rounded, Chamfered or Flared Corners
+//   semicircle(..., [rounding=], [chamfer=], [k=], [extra=]);
+// Description:
+//   Creates a semicircle or a circular segment.  The flat side is on the LEFT and the curved side extends toward RIGHT.
+//   The module creates a filled shape; the function returns a clockwise polygon path without repeating the first point.
+//   Giving a radius or diameter specifies a semicircle.  To get other fractions of the circle specify exactly
+//   two of `r`/`d`, `angle`, `width`, and `thickness`.  The angle is the span of the circular arc.  The width is the
+//   length of the flat side, and thickness is the distance from the flat side to the opposite side of the shape.
+//   Combining radius and width gives two possible segments, one smaller than 180 degrees and one larger.
+//   The default is the smaller segment; `long=true` chooses the larger.  At width equal to the diameter both
+//   choices give a semicircle.  For a full circle use {{circle()}}.
+//   .
+//   You can independently round or chamfer the two corners using `rounding=` or `chamfer=`, set to a scalar
+//   to treat both equally or a list `[front,back]`.  Negative roundings and chamfers extend outward as usual.
+//   You may mix signs, chamfers and roundings, but cannot give a nonzero chamfer and rounding for the same corner.
+//   .
+//   Rounding and chamfer sizes are joint lengths: the straight distance along the flat side and the matching
+//   arc length along the curved side.  Positive joints share the available flat-side length;
+//   joints of either sign share the available arc length.  A single joint may use more than half of either.
+//   This can produce odd effects since it mean syou can clip off almost the entire semicircule using a chamfer,
+//   leaving just a thin sliver.  Some exterior (negative) chamfer configurations
+//   lead to chamfers that cross the circle.  When this happens you need to reduce the chamfer size 
+//   .
+//   The roundings connecting to the circular surface are continuous curvature fourth degree beziers,
+//   but unlike the continuous curvature roundings elsewhere in the library,
+//   these roundings mate with a circle at onc end, which means they have nonzero curvature at that end of the joint.
+//   This requires a different bezier definition, which means that the `k` parameter behaves somewhat differently, but
+//   it is still between 0 and 1 and still controls the shape in the same general manner, with small `k` values giving pointier roundings
+//   that hug the base curve, and large `k` giving blunter roundings.  The default is `k=0.75`.  
+//   .
+//   Bezier sampling uses the segment count for a quarter circle whose radius equals the joint magnitude,
+//   with a minimum of four segments.  Thus `$fn`, `$fa` and `$fs` control the count, not the actual angles or
+//   lengths of the Bezier segments.  The circular arc uses these settings in the usual way.
+//   .
+//   The `extra` parameter extends the remaining flat side toward LEFT without moving any anchors.
+//   It is useful when subtracting or unioning the shape to avoid coincident boundaries.
+//   .
+//   The output path is clockwise with `path[0]` set to the top-most point on the flat edge.  
+//   .
+//   Anchors describe the nominal shape without roundings, chamfers or extra, so they need not lie on the
+//   modified boundary.  CENTER is midway between the flat side and the bulge at the right; the named anchor
+//   "center" is the center of the circle that generates the shape.  Both forms support `anchor` and `spin`.
+//   Directions within the arc's span attach radially to the circle.  Other directions snap to the nearest of
+//   LEFT, LEFT+FWD, LEFT+BACK, FWD and BACK that is also outside the span.  Ties snap toward LEFT, the middle
+//   of the flat side.  Use "front_corner" and "back_corner" to reach the original corners at any angle.
+// Arguments:
+//   r = radius that defines the semicircle
+//   ---
+//   d = diameter that defines the semicircle
+//   thickness = Distance along X axis from the straight side to the farthest point of the arc.  
+//   width = Length of the flat edge.  (Cannot exceed the diameter.)
+//   angle = Arc span in degrees, strictly between 0 and 360.  Default: 180 when only `r` or `d` is given.
+//   long = With radius/diameter and width, selects the larger segment.  Ignored for other size combinations.  Default: false
+//   rounding = Joint length at the corners, a scalar or `[front,back]`.  Positive rounds inward; negative flares outward.  Default: 0
+//   chamfer = Chamfer joint lengths at the corners, in the same form as rounding.  Default: 0
+//   extra = Nonnegative extension past the straight side toward LEFT.  Anchors ignore this extension.  Default: 0
+//   k = Bezier bluntness from 0 (pointiest) to 1 (bluntest).  Does not affect chamfers.  Default: 0.75
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+// Named Anchors:
+//   "center" = Center of the notional circle.  Points BACK.
+//   "front_corner" = Original corner at the FWD end of the straight side.  Points along the corner bisector.
+//   "back_corner" = Original corner at the BACK end of the straight side.  Points along the corner bisector.
+// Example(2D): A semicircle, a smaller segment and a larger segment.
+//   semicircle(10);
+//   right(15) semicircle(10, thickness=4);
+//   left(18) semicircle(10, thickness=16);
+// Example(2D): Radius and width admit two segments.
+//   left(8) semicircle(10, width=12);
+//   right(8) semicircle(10, width=12, long=true);
+// Example(2D): A segment defined without a radius.
+//   semicircle(width=20, thickness=6);
+// Example(2D): Rounding the corners
+//   $fs=.5;$fa=1;
+//   left(14) semicircle(r=10, rounding=2);
+// Example(2D): Negative rounding
+//   $fs=.5;$fa=1;
+//   left(14) semicircle(r=10, rounding=-2);
+// Example(2D): Unequal positive rounding on the two corners.
+//   $fs=.5;$fa=1;                   
+//   semicircle(12, rounding=[6,2]);
+// Example(2D): Chamfers
+//   left(17) semicircle(12, chamfer=[4,2]);
+// Example(2D): Negative chamfers.
+//   right(17) semicircle(12, chamfer=[-4,-2]);
+// Example(2D): A rounded front corner and a chamfered back corner.
+//   $fs=.5;$fa=1;                                      
+//   semicircle(12, rounding=[4,0], chamfer=[0,2]);
+// Example(2D): Extra material extends the straight edge
+//   $fs=.5;$fa=1;                                      
+//   semicircle(12, rounding=-3, extra=2, anchor=LEFT);
+// Example(2D,NoScales): Subtracting a flared recess, with extra material outside the rectangle.
+//   $fs=.5;$fa=1;                                      
+//   difference() {
+//       rect([24,36], anchor=LEFT);
+//       semicircle(10, rounding=-3, extra=1, anchor=LEFT);
+//   }
+// Example(2D): Using attachments
+//   $fs=.5;$fa=1;                                      
+//   diff()
+//     pentagon(side=15) {
+//       attach("side3",LEFT)
+//         semicircle(d=9,rounding=-2);
+//       attach("side4",LEFT,inside=true)
+//         semicircle(d=9,rounding=-2);       
+//     }       
+// Example(2D): Use as a function
+//   path = semicircle(12, rounding=[4,0], chamfer=[0,2], $fn=64);
+//   stroke(path, closed=true, width=0.4);
+// Example(2D): A one-sided rounding can pass the middle of the circular arc.
+//   $fs=0.5;$fa=1;
+//   semicircle(10, rounding=[0,18]);
+// Example(2D): The two positive roundings consume the entire flat side.
+//   $fs=0.5;$fa=1;
+//   semicircle(10, rounding=[10,10]);
+// Example(2D): The two flares consume the entire arc and meet at RIGHT.
+//   $fs=0.5;$fa=1;
+//   semicircle(10, rounding=-5*PI);
+// Example(2D): The largest size value is the full length of the flat side.  This cuts almost all of the semicircle away, so the chamfer is just a small sliver, and the rounding A one-sided chamfer uses the full flat-side length.  The original shape appears in yellow. 
+//   semicircle(r=10);
+//   color("lightblue")semicircle(r=10, rounding=[20,0]);
+//   color("green")semicircle(r=10, chamfer=[20,0]);
+module semicircle(r, _named, thickness, width, angle, long=false,
+                  rounding=0, chamfer=0, extra=0, k=0.75, d,
+                  anchor=CENTER, spin=0)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
+    section = _semicircle_section(r=r, d=d, thickness=thickness, width=width,
+                                 angle=angle, long=long, rounding=rounding,
+                                 chamfer=chamfer, extra=extra, k=k);
+    geom = _semicircle_geom(section[1]);
+    attachable(anchor, spin, geom=geom) {
+        polygon(section[0]);
+        children();
+    }
+}
+
+function semicircle(r, _named, thickness, width, angle, long=false,
+                    rounding=0, chamfer=0, extra=0, k=0.75, d,
+                    anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
+    let(
+        section = _semicircle_section(r=r, d=d, thickness=thickness, width=width,
+                                     angle=angle, long=long, rounding=rounding,
+                                     chamfer=chamfer, extra=extra, k=k),
+        geom = _semicircle_geom(section[1])
+    )
+    // The shared sweep profile is clockwise, starting at the back corner's
+    // flat-side point, and already matches BOSL2's clockwise convention for
+    // public 2D shape paths, so it is used directly here.
+    reorient(anchor, spin, geom=geom, p=section[0]);
+
+
+// Returns [radius, angle, flat_x, half_chord, thickness, center_x].
+function _semicircle_size(r, d, thickness, width, angle, long=false) =
+    assert(is_bool(long), "\nlong must be a boolean")
+    assert(is_undef(r) || is_undef(d), "\nCannot give both r and d")
+    assert(is_undef(r) || (is_finite(r) && r>0), "\nr must be a positive finite number")
+    assert(is_undef(d) || (is_finite(d) && d>0), "\nd must be a positive finite number")
+    assert(is_undef(angle) || (is_finite(angle) && angle>0 && angle<360),
+           "\nangle must be a finite number strictly between 0 and 360")
+    assert(is_undef(width) || (is_finite(width) && width>0), "\nwidth must be a positive finite number")
+    assert(is_undef(thickness) || (is_finite(thickness) && thickness>0),
+           "\nthickness must be a positive finite number")
+    let(
+        radius_given = get_radius(r=r, d=d),
+        count = len([for (v=[radius_given,angle,width,thickness]) if (!is_undef(v)) 1])
+    )
+    assert(count>0, "\nGive r or d alone, or give two of r/d, angle, width and thickness")
+    assert(count<3, "\nToo many size parameters: give only two of r/d, angle, width and thickness")
+    assert(count==2 || !is_undef(radius_given), "\nA lone angle, width or thickness does not specify a segment")
+    assert(is_undef(radius_given) || is_undef(thickness) || thickness<2*radius_given,
+           "\nthickness must be less than the diameter of the circle")
+    assert(is_undef(radius_given) || is_undef(width) || width<=2*radius_given+EPSILON,
+           "\nwidth cannot be larger than the diameter of the circle")
+    let(
+        radius = !is_undef(radius_given) ? radius_given
+               : !is_undef(angle) && !is_undef(width) ? width/(2*sin(angle/2))
+               : !is_undef(angle) && !is_undef(thickness) ? thickness/(2*sin(angle/4)^2)
+               : (width*width/4 + thickness*thickness)/(2*thickness),
+        arc_angle = count==1 ? 180
+                  : !is_undef(angle) ? angle
+                  : !is_undef(radius_given) && !is_undef(width) ?
+                        let(short_angle=2*asin(min(1,width/(2*radius_given))))
+                        long ? 360-short_angle : short_angle
+                  : 2*acos(1-thickness/radius),
+        flat_x = radius*cos(arc_angle/2),
+        half_chord = radius*sin(arc_angle/2),
+        total_thickness = 2*radius*sin(arc_angle/4)^2,
+        center_x = (flat_x+radius)/2
+    )
+    assert(is_finite(radius) && radius>0 && is_finite(arc_angle) && arc_angle>0 && arc_angle<360
+           && is_finite(half_chord) && half_chord>0 && is_finite(total_thickness) && total_thickness>0,
+           "\nThe supplied dimensions are numerically degenerate; use a less extreme segment or scale")
+    [radius, arc_angle, flat_x, half_chord, total_thickness, center_x];
+
+
+function _semicircle_pair(value, name) =
+    is_finite(value) ? [value,value] :
+    assert(is_list(value) && len(value)==2 && is_finite(value[0]) && is_finite(value[1]),
+           str("\n",name," must be a finite number or a pair of finite numbers"))
+    value;
+
+
+/// Returns [CW_path_starting_at_back_corner, dimensions, front_blend, back_blend].
+/// Dimensions: [radius, angle, flat_x, half_chord, thickness, center_x].
+function _semicircle_section(r, d, thickness, width, angle, long=false,
+                             rounding=0, chamfer=0, extra=0, k=0.75) =
+    let(dims=_semicircle_size(r=r, d=d, thickness=thickness, width=width, angle=angle, long=long))
+    assert(is_finite(extra) && extra>=0, "\nextra must be a nonnegative finite number")
+    assert(is_finite(k) && k>=0 && k<=1, "\nk must be a finite number between 0 and 1")
+    let(
+        rr=_semicircle_pair(rounding,"rounding [front,back]"),
+        cc=_semicircle_pair(chamfer,"chamfer [front,back]"),
+        sizes=[for (i=[0:1]) rr[i]!=0 ? rr[i] : cc[i]],
+        width=2*dims[3],
+        arc_length=dims[0]*dims[1]*PI/180,
+        flat_used=max(0,sizes[0])+max(0,sizes[1]),
+        arc_used=abs(sizes[0])+abs(sizes[1]),
+        eps=1e-12*dims[0]
+    )
+    assert(rr[0]==0 || cc[0]==0, "\nThe front corner has both a rounding and a chamfer")
+    assert(rr[1]==0 || cc[1]==0, "\nThe back corner has both a rounding and a chamfer")
+    assert(flat_used<=width+eps, "\nThe positive joints exceed the flat-side length")
+    assert(arc_used<=arc_length+eps, "\nThe joints exceed the available circular arc length")
+    let(
+        front=_semicircle_edge_blend(dims[0],dims[1],sizes[0],rr[0]==0 && cc[0]!=0,k),
+        back=_semicircle_edge_blend(dims[0],dims[1],sizes[1],rr[1]==0 && cc[1]!=0,k)
+    )
+    assert(front[3], cc[0]<0 ? "\nThe front exterior chamfer crosses the circle; reduce its size"
+                            : "\nNo valid front rounding found; reduce its size or change k")
+    assert(back[3], cc[1]<0 ? "\nThe back exterior chamfer crosses the circle; reduce its size"
+                           : "\nNo valid back rounding found; reduce its size or change k")
+    let(path=_semicircle_side_profile(dims[0],dims[2],front,back,extra))
+    assert(len(path)>=3 && _semicircle_area(path)<0,
+           "\nThe sampled profile has collapsed; reduce the joints or increase the facet count")
+    [path,dims,front,back];
+
+
+// Work at unit radius.  M=V+t(F-V), t in [0,1], with t=0 preferred for BOTH signs.
+// D(t) is M's inward normal distance from the circle tangent at E.  Curvature
+// matching gives b^2=3*D/4 and P3=E+b*T.  Require D>=0 and P3.x>=flat_x.
+// The bounds remain finite when E crosses the arc midpoint (sin(phi)=0).
+function _semicircle_m_bounds(alpha, s) =
+    let(
+        delta=abs(s)*180/PI,
+        phi=alpha-delta,
+        sn=sin(phi),
+        d0=2*sin(delta/2)^2,
+        slope=s*sn,
+        // cos(phi)-cos(alpha), without subtracting nearly equal numbers.
+        dx=2*sin((alpha+phi)/2)*sin(delta/2),
+        first=_semicircle_linear_bound([0,1],d0,slope)
+    )
+    sn<=0 ? first :
+    _semicircle_linear_bound(first,(4/3)*(max(0,dx)/sn)^2-d0,-slope);
+
+
+// Intersect an interval with a+b*t>=0.  An inverted interval is empty.
+function _semicircle_linear_bound(bounds, a, b) =
+    b==0 ? (a>=0 ? bounds : [1,0]) :
+    b>0 ? [max(bounds[0],-a/b),bounds[1]] : [bounds[0],min(bounds[1],-a/b)];
+
+
+function _semicircle_joint_points(alpha, s, k, t) =
+    let(
+        delta=abs(s)*180/PI,
+        phi=alpha-delta,
+        v=[cos(alpha),sin(alpha)],
+        f=v-[0,s],
+        m=v-[0,t*s],
+        e=[cos(phi),sin(phi)],
+        dist=2*sin(delta/2)^2+t*s*sin(phi),
+        b=sqrt(0.75*max(0,dist))
+    )
+    [f,lerp(m,f,k),m,e+b*[-sin(phi),cos(phi)],e];
+
+
+// Bernstein coefficient c5 of |B(t)|^2-1, evaluated without subtracting 1
+// from dot products close to 1.  The circle-side test is LOCAL, not a proof
+// of whole-curve containment.  Its normalized tolerance is 1e-9 as before.
+function _semicircle_joint_c5(alpha, s, k, t) =
+    let(
+        delta=abs(s)*180/PI,
+        phi=alpha-delta,
+        d0=2*sin(delta/2)^2,
+        dist=d0+t*s*sin(phi),
+        d1=d0+(k+(1-k)*t)*s*sin(phi),
+        tangent_m=sin(delta)-t*s*cos(phi),
+        b=sqrt(0.75*max(0,dist))
+    ) (-d1+6*(-dist+b*tangent_m))/7;
+
+
+// Returns the selected fraction along V--F, or undef if the construction fails.
+function _semicircle_joint_fraction(alpha, s, k) =
+    let(bounds=_semicircle_m_bounds(alpha,s), lo=max(0,bounds[0]), hi=min(1,bounds[1]))
+    hi<lo ? undef :
+    let(
+        delta=abs(s)*180/PI,
+        phi=alpha-delta,
+        is_ok=function(t)
+            let(dist=2*sin(delta/2)^2+t*s*sin(phi), c5=_semicircle_joint_c5(alpha,s,k,t))
+            t<1 && dist>0 && (s>0 ? c5<=1e-9 : c5>=-1e-9)
+    )
+    is_ok(lo) ? lo : _semicircle_search_joint(is_ok,lo,hi);
+
+
+// Scan for the first passing interval, then bisect it.  As in the previous
+// construction this is a finite search, not a proof that no feasible t exists.
+function _semicircle_search_joint(is_ok, lo, hi, steps=200) =
+    let(passing=[for (i=[1:steps]) if (is_ok(lerp(lo,hi,i/steps))) i])
+    passing==[] ? undef :
+    _semicircle_bisect_joint(is_ok,lerp(lo,hi,(passing[0]-1)/steps),lerp(lo,hi,passing[0]/steps),40);
+
+function _semicircle_bisect_joint(is_ok, lo, hi, count) =
+    count==0 ? hi :
+    let(mid=(lo+hi)/2)
+    is_ok(mid) ? _semicircle_bisect_joint(is_ok,lo,mid,count-1)
+              : _semicircle_bisect_joint(is_ok,mid,hi,count-1);
+
+
+// Returns [sampled curve, contact angle, flat endpoint y, valid].
+// Both signs consume abs(size) of retained arc; only the flat setback is signed.
+// No tangent-line intersection is used.  For an exterior chamfer, F.E>=r^2
+// is necessary and sufficient for its entire straight segment to stay outside
+// the circle; equality is the valid tangent case.
+function _semicircle_edge_blend(radius, angle, size, use_chamfer, k) =
+    let(
+        alpha=angle/2,
+        s=size/radius,
+        delta=abs(s)*180/PI,
+        phi=alpha-delta,
+        f=[cos(alpha),sin(alpha)-s],
+        e=[cos(phi),sin(phi)]
+    )
+    size==0 ? [[],alpha,radius*f.y,true] :
+    use_chamfer ?
+        let(margin=abs(s)*sin(phi)-2*sin(delta/2)^2)
+        [[radius*f,radius*e],phi,radius*f.y,size>0 || margin>=-1e-12] :
+    let(t=_semicircle_joint_fraction(alpha,s,k))
+    is_undef(t) ? [[],phi,radius*f.y,false] :
+    let(points=_semicircle_joint_points(alpha,s,k,t))
+    [radius*bezier_curve(points,splinesteps=max(4,ceil(segs(abs(size))/4))),phi,radius*f.y,true];
+
+
+// Assemble in circle-centered coordinates, starting at the back corner's
+// flat-side point and ending at the front corner's flat-side point, so the
+// flat side (plus any "extra" detour) is the closing edge of the path.
+// A fully consumed arc contributes just its common endpoint; a fully
+// consumed flat side contributes no extra slab (which would otherwise make
+// an out-and-back, zero-area spike).
+function _semicircle_side_profile(radius, flat_x, front, back, extra) =
+    let(
+        eps=1e-12*radius,
+        start=-front[1], finish=back[1],
+        span=max(0,finish-start),
+        // The tiny ceil correction makes equivalent size specifications use
+        // the same count when roundoff straddles an integer.
+        arc_points=span<=1e-10 ? [radius*[cos((start+finish)/2),sin((start+finish)/2)]] :
+            arc(r=radius,angle=[start,finish],n=max(3,ceil(segs(radius)*span/360-1e-12)+1)),
+        // back_at_flat..back_at_arc: from the back corner's flat-side point
+        // toward (but not including) its arc contact point.
+        back_at_flat_to_arc=back[0]==[] ? [] : reverse(list_tail(reverse(back[0]))),
+        // front_at_arc..front_at_flat: from (just after) the front corner's
+        // arc contact point to its flat-side point.
+        front_at_arc_to_flat=front[0]==[] ? [] : reverse(list_head([for (p=front[0]) [p.x,-p.y]])),
+        extra_points=extra>0 && back[2]+front[2]>eps ?
+            [[flat_x-extra,-front[2]],[flat_x-extra,back[2]]] : []
+    )
+    _semicircle_clean_path(concat(back_at_flat_to_arc,reverse(arc_points),front_at_arc_to_flat,extra_points),eps);
+
+
+// Remove only consecutive duplicates and the repeated closing vertex.
+function _semicircle_clean_path(path, eps) =
+    let(p=[for (i=idx(path)) if (i==0 || norm(path[i]-path[i-1])>eps) path[i]])
+    len(p)>1 && norm(p[0]-last(p))<=eps ? list_head(p) : p;
+
+function _semicircle_area(path) =
+    len(path)<3 ? 0 :
+    sum([for (i=[1:len(path)-2]) cross(path[i]-path[0],path[i+1]-path[0])])/2;
+
+
+// Nominal 2D anchor [position,direction].  Accepts any 2D direction, not only
+// the eight standard compass anchors.  The center's 2D direction is BACK.
+function _semicircle_anchor(anch, dims) =
+    let(a=_force_anchor_2d(anch))
+    norm(a)<EPSILON ? [[dims[5],0],[0,1]] :
+    let(direction_angle=atan2(a.y,a.x))
+    abs(direction_angle)<=dims[1]/2+EPSILON ?
+        let(dir=unit(a)) [dims[0]*dir,dir] :
+    let(
+        candidates=[for (x=[90,135,180]) if (x>dims[1]/2+EPSILON) x],
+        distances=[for (x=candidates) abs(abs(direction_angle)-x)],
+        nearest=min(distances),
+        snapped=last([for (i=idx(candidates)) if (approx(distances[i],nearest)) candidates[i]]),
+        side=direction_angle<0 ? -1 : 1,
+        bisector=90+dims[1]/4,
+        on_flat=snapped==180,
+        dir=on_flat ? [-1,0] : snapped==90 ? [0,side]
+            : [cos(side*bisector),sin(side*bisector)],
+        pos=[dims[2],on_flat ? 0 : side*dims[3]]
+    ) [pos,dir];
+
+
+function _semicircle_named_anchors(dims) =
+    let(bisector=90+dims[1]/4)
+    [
+        named_anchor("center", [0,0], BACK),
+        named_anchor("front_corner", [dims[2],-dims[3]], [cos(bisector),-sin(bisector)]),
+        named_anchor("back_corner", [dims[2],dims[3]], [cos(bisector),sin(bisector)])
+    ];
+
+function _semicircle_geom(dims) =
+    attach_geom(two_d=true, r=dims[0], anchors=_semicircle_named_anchors(dims),
+                override=function(a) _semicircle_anchor(a,dims));
 
 
 // Function&Module: squircle()
@@ -1800,6 +2675,9 @@ module glued_circles(r, spread=10, tangent=30, d, anchor=CENTER, spin=0) {
 // Usage: As Function
 //   path = squircle(size, [squareness], [style=]);
 // Description:
+//   When called as a module, creates a 2D squircle with the specified squareness.    
+//   When called as a function, returns a 2D path for a squircle.
+//   .
 //   A [squircle](https://en.wikipedia.org/wiki/Squircle) is a shape intermediate between a square/rectangle and a
 //   circle/ellipse. Squircles are sometimes used to make dinner plates (more area for the same radius as a circle), keyboard
 //   buttons, and smartphone icons. Old CRT television screens also resembled elongated squircles.
@@ -1819,8 +2697,9 @@ module glued_circles(r, spread=10, tangent=30, d, anchor=CENTER, spin=0) {
 //   Unlike the other styles, when the `size` parameter defines a rectangle, the bezier style retains the the corner
 //   proportions for the short side of the corner rather than stretching the entire corner.
 //   .
-//   When called as a module, creates a 2D squircle with the specified squareness.    
-//   When called as a function, returns a 2D path for a squircle.
+//   By design, the squircle segments generated are neither constant-length nor constant-angle spacing. The number of
+//   segments is $fn rounded to the nearest multiple of 4, and the length of each segment is dependent on its proximity
+//   to the corner, with the segments at the corner being the shortest.
 // Arguments:
 //   size = Same as the `size` parameter in `square()`, can be a single number or a vector `[xsize,ysize]`.
 //   squareness = Value between 0 and 1. Controls the shape, setting the location of a squircle "corner" at the specified interpolated position between a circle and a square. When `squareness=0` the shape is a circle, and when `squareness=1` the shape is a square. Default: 0.5
@@ -1846,12 +2725,13 @@ module glued_circles(r, spread=10, tangent=30, d, anchor=CENTER, spin=0) {
 //   squircle([60,40], 0.5, anchor=(BOTTOM+LEFT), atype="perim", spin=20)
 //       show_anchors();
 
-module squircle(size, squareness=0.5, style="fg", anchor=CENTER, spin=0, atype="box" ) {
+module squircle(size, squareness=0.5, _named, style="fg", anchor=CENTER, spin=0, atype="box" ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     check = assert(squareness >= 0 && squareness <= 1);
     anchorchk = assert(in_list(atype, ["box", "perim"]));
     size = is_num(size) ? [size,size] : point2d(size);
     assert(all_positive(size), "All components of size must be positive.");
-    path = squircle(size, squareness, style, atype="box");
+    path = squircle(size=size, squareness=squareness, style=style, atype="box");
     if (atype == "box") {
         attachable(anchor, spin, two_d=true, size=size, extent=false) {
             polygon(path);
@@ -1866,7 +2746,8 @@ module squircle(size, squareness=0.5, style="fg", anchor=CENTER, spin=0, atype="
 }
 
 
-function squircle(size, squareness=0.5, style="fg", anchor=CENTER, spin=0, atype="box") =
+function squircle(size, squareness=0.5, _named, style="fg", anchor=CENTER, spin=0, atype="box") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(squareness >= 0 && squareness <= 1)
     assert(is_num(size) || is_vector(size,2))
     assert(in_list(atype, ["box", "perim"]))
@@ -1991,7 +2872,8 @@ function _squircle_bz(size, squareness) =
 // Example(2D): Called as Function
 //   stroke(closed=true, keyhole(l=60, r1=20, r2=40));
 
-function keyhole(l, r1, r2, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) =
+function keyhole(l, r1, r2, _named, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     let(
         l = first_defined([l,length,15]),
         r1 = get_radius(r=r1, d=d1, dflt=5),
@@ -2029,7 +2911,8 @@ function keyhole(l, r1, r2, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) =
     ) reorient(anchor,spin, two_d=true, path=path, extent=true, p=path);
 
 
-module keyhole(l, r1, r2, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) {
+module keyhole(l, r1, r2, _named, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     path = keyhole(l=l, r1=r1, r2=r2, shoulder_r=shoulder_r, d1=d1, d2=d2, length=length);
     attachable(anchor,spin, two_d=true, path=path, extent=true) {
         polygon(path);
@@ -2067,7 +2950,8 @@ module keyhole(l, r1, r2, shoulder_r=0, d1, d2, length, anchor=CTR, spin=0) {
 //   reuleaux_polygon(n=3, d=50) show_anchors(custom=false);
 // Examples(2D): Named anchors exist for the tips
 //   reuleaux_polygon(n=3, d=50) show_anchors(std=false);
-module reuleaux_polygon(n=3, r, d, anchor=CENTER, spin=0) {
+module reuleaux_polygon(n=3, r, _named, d, anchor=CENTER, spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     check = assert(n>=3 && (n%2)==1);
     r = get_radius(r=r, d=d, dflt=1);
     path = reuleaux_polygon(n=n, r=r);
@@ -2084,7 +2968,8 @@ module reuleaux_polygon(n=3, r, d, anchor=CENTER, spin=0) {
 }
 
 
-function reuleaux_polygon(n=3, r, d, anchor=CENTER, spin=0) =
+function reuleaux_polygon(n=3, r, _named, d, anchor=CENTER, spin=0) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(n>=3 && (n%2)==1)
     let(
         r = get_radius(r=r, d=d, dflt=1),
@@ -2167,7 +3052,8 @@ function reuleaux_polygon(n=3, r, d, anchor=CENTER, spin=0) =
 // Examples:
 //   linear_extrude(height=0.3, scale=0) supershape(step=1, m1=6, n1=0.4, n2=0, n3=6);
 //   linear_extrude(height=5, scale=0) supershape(step=1, b=3, m1=6, n1=3.8, n2=16, n3=10);
-function supershape(step=0.5, n, m1=4, m2, n1=1, n2, n3, a=1, b, r, d,anchor=CENTER, spin=0, atype="hull") =
+function supershape(step=0.5, _named, n, m1=4, m2, n1=1, n2, n3, a=1, b, r, d,anchor=CENTER, spin=0, atype="hull") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     assert(in_list(atype, _ANCHOR_TYPES), "Anchor type must be \"hull\" or \"intersect\"")
     let(
         n = first_defined([n, ceil(360/step)]),
@@ -2183,7 +3069,8 @@ function supershape(step=0.5, n, m1=4, m2, n1=1, n2, n3, a=1, b, r, d,anchor=CEN
         path = [for (i=idx(angs)) scale*rvals[i]*[cos(angs[i]), sin(angs[i])]]
     ) reorient(anchor,spin, two_d=true, path=path, p=path, extent=atype=="hull");
 
-module supershape(step=0.5,n,m1=4,m2=undef,n1,n2=undef,n3=undef,a=1,b=undef, r=undef, d=undef, anchor=CENTER, spin=0, atype="hull") {
+module supershape(step=0.5,_named, n,m1=4,m2=undef,n1=1,n2=undef,n3=undef,a=1,b=undef, r=undef, d=undef, anchor=CENTER, spin=0, atype="hull") {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     check = assert(in_list(atype, _ANCHOR_TYPES), "Anchor type must be \"hull\" or \"intersect\"");
     path = supershape(step=step,n=n,m1=m1,m2=m2,n1=n1,n2=n2,n3=n3,a=a,b=b,r=r,d=d);
     attachable(anchor,spin,extent=atype=="hull", two_d=true, path=path) {
@@ -2205,7 +3092,8 @@ function _superformula(theta,m1,m2,n1,n2=1,n3=1,a=1,b=1) =
 // Topics: Attachments, Text
 // See Also: text3d(), attachable()
 // Usage:
-//   text(text, [size], [font], ...);
+//   text(text, [size], [font], [halign=], [valign=], [spacing=], ...);
+//   text(text, em=, [font=], [halign=], [valign=], [spacing=], ...);
 // Description:
 //   Creates a 3D text block that can be attached to other attachable objects.
 //   You cannot attach children to text.
@@ -2240,6 +3128,7 @@ function _superformula(theta,m1,m2,n1,n2=1,n3=1,a=1,b=1) =
 //   direction = The text direction.  `"ltr"` for left to right.  `"rtl"` for right to left. `"ttb"` for top to bottom. `"btt"` for bottom to top.  Default: `"ltr"`
 //   language = The language the text is in.  Default: `"en"`
 //   script = The script the text is in.  Default: `"latin"`
+//   em = Set the standard font size (the em) to this value without scaling by 0.72  
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"baseline"`
 //   spin = Rotate this many degrees around the Z axis.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 // Named Anchors:
@@ -2258,36 +3147,37 @@ function _superformula(theta,m1,m2,n1,n2=1,n3=1,a=1,b=1) =
 //   txt = "This is the string";
 //   arc_copies(r=50, n=len(txt), sa=0, ea=180)
 //       text(select(txt,-1-$idx), size=10, anchor=str("baseline",CENTER), spin=-90);
-module text(text, size=10, font, halign, valign, spacing=1.0, direction="ltr", language="en", script="latin", anchor="baseline", spin=0) {
+module text(text, size, font, _named, direction="ltr", language="en", script="latin", halign, valign, spacing=1.0,em,anchor="baseline", spin=0) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     no_children($children);
+    pass_em = version_num() >= 20260314;
+    if (!pass_em && num_defined([size,em])==2)
+       echo("WARNING: text: \"size\" ignored when \"em\" is set");
+    size = pass_em ? size
+         : first_defined([size, u_mul(em,0.72),10]);
     dummy1 =
         assert(is_undef(anchor) || is_vector(anchor) || is_string(anchor), str("Invalid anchor: ",anchor))
         assert(is_finite(spin), str("Invalid spin: ",spin));
     anchor = default(anchor, CENTER);
-    geom = attach_geom(size=[size,size],two_d=true);
+    geom = attach_geom(size=[1,1],two_d=true);    
     anch = !any([for (c=anchor) c=="["])? anchor :
         let(
             parts = str_split(str_split(str_split(anchor,"]")[0],"[")[1],","),
             vec = [for (p=parts) parse_float(str_strip(p," ",start=true))]
         ) vec;
-    ha = halign!=undef? halign :
-        anchor=="baseline"? "left" :
-        anchor==anch && is_string(anchor)? "center" :
-        anch.x<0? "left" :
-        anch.x>0? "right" :
-        "center";
-    va = valign != undef? valign :
-        starts_with(anchor,"baseline")? "baseline" :
-        anchor==anch && is_string(anchor)? "center" :
-        anch.y<0? "bottom" :
-        anch.y>0? "top" :
-        "center";
-    base = anchor=="baseline"? CENTER :
-        anchor==anch && is_string(anchor)? CENTER :
-        anch.z<0? BOTTOM :
-        anch.z>0? TOP :
-        CENTER;
-    m = _attach_transform(base,spin,undef,geom);
+    ha = halign!=undef? halign
+       : anchor=="baseline"? "left"
+       : anchor==anch && is_string(anchor)? "center"
+       : anch.x<0? "left"
+       : anch.x>0? "right" 
+       : "center";
+    va = valign != undef? valign
+       : starts_with(anchor,"baseline")? "baseline"
+       : anchor==anch && is_string(anchor)? "center"
+       : anch.y<0 || (anch.z<0 && anch.y==0)? "bottom"
+       : anch.y>0 || (anch.z>0 && anch.y==0) ? "top"
+       : "center";
+    m = _attach_transform(CENTER,spin,undef,geom);
     multmatrix(m) {
         $parent_anchor = anchor;
         $parent_spin   = spin;
@@ -2296,7 +3186,14 @@ module text(text, size=10, font, halign, valign, spacing=1.0, direction="ltr", l
         $parent_size   = _attach_geom_size(geom);
         $attach_to   = undef;
         if (_is_shown()){
-            _color($color) _show_ghost() {
+            _color($color[0],$color[1]) _show_ghost() {
+               if(pass_em)
+                  _text(
+                    text=text, size=size, font=font,
+                    halign=ha, valign=va, spacing=spacing,
+                    direction=direction, language=language,
+                    script=script, em=em);
+               else
                 _text(
                     text=text, size=size, font=font,
                     halign=ha, valign=va, spacing=spacing,
@@ -2336,8 +3233,9 @@ module text(text, size=10, font, halign, valign, spacing=1.0, direction="ltr", l
 //   round2d(or=10) {square([40,100], center=true); square([100,40], center=true);}
 //   round2d(ir=10) {square([40,100], center=true); square([100,40], center=true);}
 //   round2d(or=16,ir=8) {square([40,100], center=true); square([100,40], center=true);}
-module round2d(r, or, ir)
+module round2d(r, _named, or, ir)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     or = get_radius(r1=or, r=r, dflt=0);
     ir = get_radius(r1=ir, r=r, dflt=0);
     offset(or) offset(-ir-or) offset(delta=ir,chamfer=true) children();
@@ -2386,6 +3284,22 @@ module shell2d(thickness, or=0, ir=0)
                 children();
     }
 }
+
+
+module polygon(points, paths, convexity)
+  attachable(two_d=true, no_children=true){
+    if ($children>0)
+      _polygon(points=points, paths=paths, convexity=convexity) children();
+    else 
+      _polygon(points=points, paths=paths, convexity=convexity);
+  }
+
+
+
+module projection(cut,convexity)
+  attachable(no_children=true){
+    _projection(cut=cut,convexity=convexity) children();
+  }
 
 
 // vim: expandtab tabstop=4 shiftwidth=4 softtabstop=4 nowrap

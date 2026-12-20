@@ -1,7 +1,7 @@
 DocsDirectory: BOSL2.wiki/
 TargetProfile: githubwiki
 ProjectName: The Belfry OpenScad Library, v2. (BOSL2)
-GenerateDocs: Files, TOC, Index, Topics, CheatSheet, Sidebar, Glossary
+GenerateDocs: Files, TOC, Index, Topics, CheatSheet, Sidebar
 SidebarHeader:
   ## Indices
   .
@@ -23,9 +23,8 @@ PrioritizeFiles:
   attachments.scad
   shapes2d.scad
   shapes3d.scad
+  masks.scad  
   drawing.scad
-  masks2d.scad
-  masks3d.scad
   distributors.scad
   color.scad
   partitions.scad
@@ -33,10 +32,10 @@ PrioritizeFiles:
   paths.scad
   regions.scad
   skin.scad
+  rounding.scad
   vnf.scad
   beziers.scad
   nurbs.scad
-  rounding.scad
   turtle3d.scad
   isosurface.scad
   math.scad
@@ -70,9 +69,11 @@ PrioritizeFiles:
   tripod_mounts.scad
   walls.scad
   wiring.scad
+  hooks.scad
 DefineHeader(BulletList): Side Effects
 DefineHeader(Table;Headers=Anchor Name|Position): Named Anchors
 DefineHeader(Table;Headers=Anchor Type|What it is): Anchor Types
+DefineHeader(Table;Headers=Attachable Part|What it is): Attachable Parts
 DefineHeader(Table;Headers=Name|Definition): Terminology
 DefineHeader(BulletList): Requirements
 DefineSynTags:

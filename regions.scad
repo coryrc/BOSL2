@@ -9,13 +9,15 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Advanced Modeling
-// FileSummary: Offsets and Boolean geometry of 2D paths and regions.
+// FileTitle: Regions
+// FileSummary: Offset and Boolean geometry of 2D shapes given as point lists.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
 
 
-// CommonCode:
-//   include <BOSL2/rounding.scad>
+_BOSL2_REGIONS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: regions.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 
 // Section: Regions
@@ -93,7 +95,7 @@ function is_region(x) = is_list(x) && is_path(x.x);
 //   a region.  
 // Arguments:
 //   region = region to check
-//   eps = tolerance for geometric comparisons.  Default: `EPSILON` = 1e-9
+//   eps = tolerance for geometric comparisons.  Default: 1e-9
 // Example(2D,NoAxes):  In all of the examples each polygon in the region appears in a different color.  Two non-intersecting squares make a valid region.
 //   region = [square(10), right(11,square(8))];
 //   rainbow(region)stroke($item, width=.2,closed=true);
@@ -192,7 +194,7 @@ function is_region(x) = is_list(x) && is_path(x.x);
 //   region = difference(poly1,poly2);
 //   rainbow(region)stroke($item, width=.25,closed=true);
 //   move([-5,11.4])text(is_valid_region(region) ? "region" : "non-region", size=3);
-function is_valid_region(region, eps=EPSILON) =
+function is_valid_region(region, eps=_EPSILON) =
    let(region=force_region(region))
    assert(is_region(region), "\nInput is not a region.")
    // no short paths
@@ -221,7 +223,7 @@ function is_valid_region(region, eps=EPSILON) =
 // internal function:
 // returns true if the polygon crosses the region so that part of the 
 // polygon is inside the region and part is outside.  
-function _polygon_crosses_region(region, poly, eps=EPSILON) =
+function _polygon_crosses_region(region, poly, eps=_EPSILON) =
     let(  
         subpaths = flatten(split_region_at_region_crossings(region,[poly],eps=eps)[1])
     )
@@ -251,7 +253,7 @@ function _polygon_crosses_region(region, poly, eps=EPSILON) =
 //   should not create problems with CGAL.  
 // Arguments:
 //   region = region to check
-//   eps = tolerance for geometric comparisons.  Default: `EPSILON` = 1e-9
+//   eps = tolerance for geometric comparisons.  Default: 1e-9
 // Example(2D,NoAxes):  Corner contact means it's not simple
 //   region = [move([-2,-2],square(14)), [[0,0],[10,0],[5,5]], [[5,5],[0,10],[10,10]]];
 //   rainbow(region)stroke($item, width=.2,closed=true);
@@ -260,7 +262,7 @@ function _polygon_crosses_region(region, poly, eps=EPSILON) =
 //   region = [move([-2,-2],square(14)), [[0,0],[10,0],[5,4.5]], [[5,5.5],[0,10],[10,10]]];
 //   rainbow(region)stroke($item, width=.2,closed=true);
 //   move([1,13])text(is_region_simple(region) ? "simple" : "not-simple", size=2);
-function is_region_simple(region, eps=EPSILON) =
+function is_region_simple(region, eps=_EPSILON) =
    let(region=force_region(region))
    assert(is_region(region), "\nInput is not a region.")
    [for(p=region) if (!is_path_simple(p,closed=true,eps=eps)) 1] == []
@@ -284,7 +286,7 @@ function is_region_simple(region, eps=EPSILON) =
 // Arguments:
 //   polys = list of polygons to use
 //   nonzero = set to true to use nonzero rule for polygon membership.  Default: false
-//   eps = Epsilon for geometric comparisons.  Default: `EPSILON` (1e-9)
+//   eps = Epsilon for geometric comparisons.  Default: 1e-9
 // Example(2D,NoAxes):  The pentagram is self-intersecting, so it is not a region.  Here it becomes five triangles:
 //   pentagram = turtle(["move",100,"left",144], repeat=4);
 //   region = make_region(pentagram);
@@ -297,7 +299,7 @@ function is_region_simple(region, eps=EPSILON) =
 //   region = make_region([square(10), move([5,5],square(8))]);
 //   rainbow(region)stroke($item, width=.3,closed=true);
 
-function make_region(polys,nonzero=false,eps=EPSILON) =
+function make_region(polys,nonzero=false,eps=_EPSILON) =
      let(polys=force_region(polys))
      assert(is_region(polys), "\nInput is not a region.")
      exclusive_or(
@@ -351,8 +353,9 @@ function force_region(poly) = is_path(poly) ? [poly] : poly;
 //       [square([60,10], center=true)]
 //   );
 //   region(rgn);
-module region(r, anchor="origin", spin=0, cp="centroid", atype="hull")
+module region(r, anchor="origin", _named, spin=0, cp="centroid", atype="hull")
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be \"hull\" or \"intersect\".");
     r = force_region(r);
     dummy=assert(is_region(r), "\nInput is not a region.");
@@ -371,7 +374,7 @@ module region(r, anchor="origin", spin=0, cp="centroid", atype="hull")
 // Module: debug_region()
 // Synopsis: Draws an annotated {{region}}.
 // SynTags: Geom
-// Topics: Shapes (2D)
+// Topics: Shapes (2D), Debugging
 // See Also: region(), debug_polygon(), debug_vnf(), debug_bezier()
 //
 // Usage:
@@ -392,8 +395,9 @@ module region(r, anchor="origin", spin=0, cp="centroid", atype="hull")
 // Example(2D,Big):
 //   region = make_region([square(15), move([5,5],square(15))]);
 //   debug_region(region,size=1);
-module debug_region(region, vertices=true, edges=true, convexity=2, size=1)
+module debug_region(region, _named, vertices=true, edges=true, convexity=2, size=1)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
   
   if (is_path(region) || (is_region(region) && len(region)==1))
     debug_polygon(force_path(region), vertices=vertices, edges=edges, convexity=convexity, size=size);
@@ -405,8 +409,8 @@ module debug_region(region, vertices=true, edges=true, convexity=2, size=1)
     if(vertices)
         _debug_poly_verts(region,size);
     for(j=idx(region)){
-      if(edges)
-        _debug_poly_edges(j,region[j],vertices=vertices,size=size);
+      if(edges || vertices)
+        _debug_poly_edges(j,region[j],vertices=vertices,size=size,edges=edges);
     }      
   }      
 }
@@ -429,7 +433,7 @@ module debug_region(region, vertices=true, edges=true, convexity=2, size=1)
 // Arguments:
 //   point = The point to test.
 //   region = The region to test against, as a list of polygon paths.
-//   eps = Acceptable variance.  Default: `EPSILON` (1e-9)
+//   eps = Acceptable variance.  Default: 1e-9
 // Example(2D,Med):  Red points are in the region.
 //   region = [for(i=[2:4:10]) hexagon(r=i)];
 //   color("#ff7") region(region);
@@ -438,13 +442,13 @@ module debug_region(region, vertices=true, edges=true, convexity=2, size=1)
 //       move([x,y]) color("red") circle(0.15, $fn=12);
 //     else
 //       move([x,y]) color("#ddf") circle(0.1, $fn=12);
-function point_in_region(point, region, eps=EPSILON) =
+function point_in_region(point, region, eps=_EPSILON) =
     let(region=force_region(region))
     assert(is_region(region), "\nRegion given to point_in_region is not a region.")
     assert(is_vector(point,2), "\nPoint must be a 2D point in point_in_region.")
     _point_in_region(point, region, eps);
 
-function _point_in_region(point, region, eps=EPSILON, i=0, cnt=0) =
+function _point_in_region(point, region, eps=_EPSILON, i=0, cnt=0) =
       i >= len(region) ? ((cnt%2==1)? 1 : -1)
     : let(
           pip = point_in_polygon(point, region[i], eps=eps)
@@ -518,7 +522,7 @@ function __are_regions_equal(region1, region2, i) =
 ///    Included as intersection points are points where region1 touches itself at a vertex or
 ///    region2 touches itself at a vertex.  (The paths are assumed to have no self crossings.
 ///    Self crossings of the paths in the regions are not returned.)
-function _region_region_intersections(region1, region2, closed1=true,closed2=true, eps=EPSILON) =
+function _region_region_intersections(region1, region2, closed1=true,closed2=true, eps=_EPSILON) =
    let(
        intersections =   [
            for(p1=idx(region1))
@@ -592,7 +596,7 @@ function _region_region_intersections(region1, region2, closed1=true,closed2=tru
 // Usage:
 //   split_region = split_region_at_region_crossings(region1, region2, [closed1], [closed2], [eps])
 // Description:
-//   Splits the {{region} `region1` at the places where its {{polygons}} touches each other at corners and at locations
+//   Splits the {{region}} `region1` at the places where its {{polygons}} touches each other at corners and at locations
 //   where `region1` intersects `region2`.  Split `region2` similarly with respect to `region1`.
 //   The return is a pair of results of the form [split1, split2] where split1=[frags1,frags2,...]
 //   and frags1 is a list of paths that when placed end to end (in the given order), give the first polygon of region1.
@@ -607,7 +611,7 @@ function _region_region_intersections(region1, region2, closed1=true,closed2=tru
 //   region2 = second region
 //   closed1 = if false then treat region1 as list of open paths.  Default: true
 //   closed2 = if false then treat region2 as list of open paths.  Default: true
-//   eps = Acceptable variance.  Default: `EPSILON` (1e-9)
+//   eps = Acceptable variance.  Default: 1e-9
 // Example(2D): 
 //   path = square(50,center=false);
 //   region = [circle(d=80), circle(d=40)];
@@ -618,7 +622,7 @@ function _region_region_intersections(region1, region2, closed1=true,closed2=tru
 //     color("#aaa") region([path]);
 //     rainbow(flatten(paths[1])) stroke($item, width=2);
 //   }
-function split_region_at_region_crossings(region1, region2, closed1=true, closed2=true, eps=EPSILON) = 
+function split_region_at_region_crossings(region1, region2, closed1=true, closed2=true, eps=_EPSILON) = 
     let(
         region1=force_region(region1),
         region2=force_region(region2)
@@ -704,6 +708,8 @@ function region_parts(region) =
 
 
 // Section: Offset and 2D Boolean Set Operations
+//   Boolean shared-boundary probes adapt to local feature clearance. Features at or below `eps`
+//   may not be distinguishable. Empty Boolean results (`[]`) may be passed to subsequent Boolean operations.
 
 
 function _offset_chamfer(center, points, delta) =
@@ -835,6 +841,8 @@ function _point_dist(path,pathseg_unit,pathseg_len,pt) =
 //   offsetpath = offset(path, [r=|delta=], [chamfer=], [closed=], [check_valid=], [quality=], [error=], [same_length=])
 //   path_faces = offset(path, return_faces=true, [r=|delta=], [chamfer=], [closed=], [check_valid=], [quality=], [error=], [firstface_index=], [flip_faces=])
 // Description:
+//   This is documentation for the BOSL2 function form of `offset()`.  [Click Here for documentation for the builtin module.](https://github.com/BelfrySCAD/BelfrySCAD/wiki/Language-Transformations#offset)
+//   .
 //   Takes a 2D input {{path}}, {{polygon}} or {{region}} and returns a path offset by the specified amount.  As with the built-in
 //   offset() module, you can use `r` to specify rounded offset and `delta` to specify offset with
 //   corners.  If you used `delta` you can set `chamfer` to true to get chamfers.
@@ -858,8 +866,10 @@ function _point_dist(path,pathseg_unit,pathseg_len,pt) =
 //   The erroneous removal of segments is more common when your input
 //   contains very small segments and in this case can result in an invalid situation where the remaining
 //   valid segments are parallel and cannot be connected to form an offset curve.  If this happens, you
-//   get an error message to this effect.  The only solutions are either to remove the small segments with {{deduplicate()}},
-//   or if your path permits it, to set check_valid to false.  
+//   get an error message to this effect.  The only solutions are either to remove small segments with {{resample_path()}} or
+//   generate your data with fewer points (e.g. by using a smaller `$fn` or larger `$fa` and `$fs` when constructing your input).
+//   Be aware that chamfer and rounding increase the length of the path, so iterated offsets can lead to exponential
+//   growth in the path length. 
 //   .
 //   Another situation that can arise with validity testing is that the test is not sufficiently thorough and some
 //   segments persist that should be eliminated.  In this case, increase `quality` from its default of 1 to a value of 2 or 3.
@@ -869,7 +879,7 @@ function _point_dist(path,pathseg_unit,pathseg_len,pt) =
 //   .
 //   When invalid segments are eliminated, the path length decreases, and multiple points on the input path map to the same point
 //   on the offset path.  If you use chamfering or rounding, then
-//   the chamfers and roundings can increase the length of the output path.  Hence points in the output may be 
+//   the chamfers and roundings increase the length of the output path.  Hence points in the output may be 
 //   difficult to associate with the input.  If you want to maintain alignment between the points you
 //   can use the `same_length` option.  This option requires that you use `delta=` with `chamfer=false` to ensure
 //   that no points are added.  with `same_length`, when points collapse to a single point in the offset, the output includes
@@ -1013,19 +1023,20 @@ function _point_dist(path,pathseg_unit,pathseg_len,pt) =
 //       stroke([path[i],opath[i]],width=.3,color="red");
 
 function offset(
-    path, r=undef, delta=undef, chamfer=false,
+    path, _named, r=undef, delta=undef, chamfer=false,
     closed=true, check_valid=true,
     quality=1, error=true, return_faces=false, firstface_index=0,
-    flip_faces=false, same_length=false
+    flip_faces=false, same_length=false, _reduce_output_count=false
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     assert(!(same_length && return_faces), "\nCannot combine return_faces with same_length.")
     is_region(path)?
         assert(closed, "\nCannot set closed=false for a region.")
         assert(!return_faces, "\nParameter return_faces is not supported for regions.")
         let(
             ofsregs = [for(R=region_parts(path))
-                difference([for(i=idx(R)) offset(R[i], r=u_mul(i>0?-1:1,r), delta=u_mul(i>0?-1:1,delta),
-                                      chamfer=chamfer, check_valid=check_valid, quality=quality,same_length=same_length,closed=true)])]
+                difference([for(i=idx(R)) offset(path=R[i], r=u_mul(i>0?-1:1,r), delta=u_mul(i>0?-1:1,delta),
+                                      chamfer=chamfer, check_valid=check_valid, quality=quality, error=error, same_length=same_length, closed=true)])]
         )
         union(ofsregs)
     :
@@ -1067,7 +1078,11 @@ function offset(
         cornercheck = [for(i=idx(goodsegs)) (!closed && (i==0 || i==len(goodsegs)-1))
                                           || is_def(sharpcorners[i])
                                           || approx(unit(deltas(select(goodsegs,i-1))[0]) * unit(deltas(goodsegs[i])[0]),-1)],
-        dummyA = assert(len(sharpcorners)==2 || all(cornercheck),"\nTwo consecutive valid offset segments are parallel but do not meet at their ends, maybe because path contains very short segments that were mistakenly flagged as invalid; unable to compute offset. If you get this error from offset_sweep() try setting ofset=\"delta\"."),
+        dummyA = assert(len(sharpcorners)==2 || all(cornercheck),
+                    str("\nUnable to compute offset due to segments that are very close to parallel but not exactly parallel. \n",
+                        "This is usually caused by too many points or points that are too close together. \n",
+                        "Use fewer points (lower $fn, larger $fa/$fs) or use resample_path(). \n",
+                        "If you get this error from offset_sweep() using offset=\"delta\" may help")),
         reversecheck = 
             !same_length 
               || !(is_def(delta) && !chamfer)            // Reversals only a problem in delta mode without chamfers
@@ -1097,7 +1112,7 @@ function offset(
                                             goodsegs[i][0]-goodpath[i]))
                     assert(!outsidecorner[i] || vang!=0,    // If outsidecorner[i] is true then vang>0 needed to give valid step count
                            "\nOffset computation failed, probably because validity check mistakenly removed a valid segment.  Increasing quality might fix this.")
-                    1+floor(segs(r)*vang/360)
+                    segs(r,vang)+(_reduce_output_count ? 0 : 1)
                 ],
         // newcorners is a list where each entry is a list of the points that correspond to a single point in the sharpcorners 
         // list: newcorners[i] is the point list that replaces goodpath[i].  Without rounding or chamfering (or reversals),
@@ -1134,7 +1149,7 @@ function offset(
                   )
                   arc(cp=goodpath[i], cw=cw, ccw=ccw,
                       points=basepts,
-                      n=steps[i]+3)
+                      n=steps[i])
               ],
         pointcount = [for(entry=newcorners) len(entry)],
         edges = flatten(newcorners),
@@ -1165,14 +1180,15 @@ function offset(
 ///    "S" - the subpath is on the 2nd region's border and the two regions interiors are on the same side of the subpath
 ///    "U" - the subpath is on the 2nd region's border and the two regions meet at the subpath from opposite sides
 /// You specify which type of subpaths to keep with a string of the desired types such as "OS".  
-function _filter_region_parts(region1, region2, keep, eps=EPSILON) = 
+function _filter_region_parts(region1, region2, keep, eps=_EPSILON) = 
     // We have to compute common vertices between paths in the region because
     // they can be places where the path must be cut, even though they aren't
     // found my the split_path function.  
     let(
         subpaths = split_region_at_region_crossings(region1,region2,eps=eps),
         regions=[force_region(region1),
-                 force_region(region2)]
+                 force_region(region2)],
+        probe_data=_boundary_probe_data(concat(regions[0],regions[1]))
     )        
     _assemble_path_fragments(
         [for(i=[0:1])
@@ -1191,14 +1207,16 @@ function _filter_region_parts(region1, region2, keep, eps=EPSILON) =
                             : rel>0 ? keepinside
                             : !(keepS || keepU) ? false
                             : let(
-                                  sidept = midpt + 0.01*line_normal(subpath[0],subpath[1]),
+                                  sidept = midpt + _boundary_probe_distance(midpt,select(subpath,0,1),probe_data,eps)
+                                                     * line_normal(subpath[0],subpath[1]),
                                   rel1 = point_in_region(sidept,regions[0],eps=eps)>0,
                                   rel2 = point_in_region(sidept,regions[1],eps=eps)>0
                               )
                               rel1==rel2 ? keepS : keepU
                )
                if (keepthis) subpath
-        ]
+        ],
+        eps=eps
     );
 
 
@@ -1237,10 +1255,12 @@ function _list_three(a,b,c) =
 //   color("green") region(union(shape1,shape2));
 //   for (shape = [shape1,shape2])
 //       stroke(shape, width=0.5, closed=true, color="red");
-function union(regions=[],b=undef,c=undef,eps=EPSILON) =
+function union(regions=[],b=undef,c=undef,eps=_EPSILON) =
     let(regions=_list_three(regions,b,c))
     len(regions)==0? [] :
-    len(regions)==1? regions[0] :
+    len(regions)==1? force_region(regions[0]) :
+    regions[0]==[] ? union(list_tail(regions),eps=eps) :
+    regions[1]==[] ? union(list_remove(regions,1),eps=eps) :
     let(regions=[for (r=regions) is_path(r)? [r] : r])
     union([
            _filter_region_parts(regions[0],regions[1],["OS", "O"], eps=eps),           
@@ -1275,11 +1295,12 @@ function union(regions=[],b=undef,c=undef,eps=EPSILON) =
 //   for (shape = [shape1,shape2])
 //       stroke(shape, width=0.5, color="red", closed=true);
 //   color("green") region(difference(shape1,shape2));
-function difference(regions=[],b=undef,c=undef,eps=EPSILON) =
+function difference(regions=[],b=undef,c=undef,eps=_EPSILON) =
      let(regions = _list_three(regions,b,c))
      len(regions)==0? []
-   : len(regions)==1? regions[0]
+   : len(regions)==1? force_region(regions[0])
    : regions[0]==[] ? []
+   : regions[1]==[] ? difference(list_remove(regions,1),eps=eps)
    : let(regions=[for (r=regions) is_path(r)? [r] : r])
      difference([
                  _filter_region_parts(regions[0],regions[1],["OU", "I"], eps=eps),                
@@ -1311,10 +1332,10 @@ function difference(regions=[],b=undef,c=undef,eps=EPSILON) =
 //   for (shape = [shape1,shape2])
 //       stroke(shape,width=0.5, color="red", closed=true);
 //   color("green") region(intersection(shape1,shape2));
-function intersection(regions=[],b=undef,c=undef,eps=EPSILON) =
+function intersection(regions=[],b=undef,c=undef,eps=_EPSILON) =
      let(regions = _list_three(regions,b,c))
      len(regions)==0 ? []
-   : len(regions)==1? regions[0]
+   : len(regions)==1? force_region(regions[0])
    : regions[0]==[] || regions[1]==[] ? []   
    : intersection([
                    _filter_region_parts(regions[0],regions[1],["IS","I"],eps=eps),                       
@@ -1356,12 +1377,12 @@ function intersection(regions=[],b=undef,c=undef,eps=EPSILON) =
 //       square(40,center=false);
 //       circle(d=40);
 //   }
-function exclusive_or(regions=[],b=undef,c=undef,eps=EPSILON) =
+function exclusive_or(regions=[],b=undef,c=undef,eps=_EPSILON) =
      let(regions = _list_three(regions,b,c))
      len(regions)==0? []
    : len(regions)==1? force_region(regions[0])
-   : regions[0]==[] ? exclusive_or(list_tail(regions))
-   : regions[1]==[] ? exclusive_or(list_remove(regions,1))
+   : regions[0]==[] ? exclusive_or(list_tail(regions),eps=eps)
+   : regions[1]==[] ? exclusive_or(list_remove(regions,1),eps=eps)
    : exclusive_or([
                    _filter_region_parts(regions[0],regions[1],["IO","IO"],eps=eps),                  
                    for (i=[2:1:len(regions)-1]) regions[i]
@@ -1530,6 +1551,8 @@ module hull_region(region)
 // Usage:
 //    filled = fill(region);
 // Description:
+//   This is documentation for the BOSL2 function form of `fill()`.  [Click Here for documentation for the builtin module.](https://github.com/BelfrySCAD/BelfrySCAD/wiki/Language-Other-Modules#fill)
+//   .
 //   Given a {{region}}, fill in any internal holes in the components of the region.  This returns the outside border of each region component, and
 //   is equivalent to {{hull()}} for region components whose outside boundary is convex.  
 // Arguments:

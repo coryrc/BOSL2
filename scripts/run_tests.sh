@@ -1,41 +1,25 @@
 #!/bin/bash
 
-OPENSCAD=openscad
-if [ "$(uname -s)" == "Darwin" ]; then
-    OPENSCAD=/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD
-fi
+# Runs the .scadtest suite. `belfryscad --test` is a drop-in replacement for
+# openscad-test -- same TOML format, same output, same exit code -- but runs
+# the scripts in-process instead of launching the OpenSCAD binary once per
+# test, which makes it several times faster and removes the dependency on a
+# downloaded OpenSCAD AppImage.
+#
+# Falls back to openscad-test when belfryscad is not installed, so a
+# checkout without it still tests the way it always did.
 
 INFILES=("$@")
 if (( ${#INFILES[@]} == 0 )); then
-    INFILES=(tests/test_*.scad)
+    INFILES=(tests/test_*.scadtest)
 fi
 
-
-cleanup () {
-  rm -f out.echo
-  exit
-}
-
-# clean up out.echo if we terminate due to a signal
-
-trap cleanup SIGINT SIGHUP SIGQUIT SIGABRT   
-
-OUTCODE=0
-for testfile in "${INFILES[@]}"; do
-    if [[ -f "$testfile" ]] ; then
-        repname="$(basename "$testfile" | sed 's/^test_//')"
-        "${OPENSCAD}" -o out.echo --hardwarnings --check-parameters true --check-parameter-ranges true "$testfile" 2>&1
-        retcode=$?
-        output=$(cat out.echo)
-        if (( retcode == 0 )) && [[ "$output" = "" ]]; then
-            echo "$repname: PASS"
-        else
-            echo "$repname: FAIL!"
-            echo "$output"
-            OUTCODE=1
-        fi
-        rm -f out.echo
-    fi
-done
-exit "$OUTCODE"
-
+# `--test` needs belfryscad 1.2.0 or newer. An older one ignores the flag
+# rather than rejecting it and tries to open the .scadtest files in the GUI,
+# so check for the subcommand rather than just the binary.
+if command -v belfryscad > /dev/null 2>&1 && belfryscad --test --help > /dev/null 2>&1; then
+    belfryscad --test "${INFILES[@]}"
+else
+    echo "belfryscad not found; falling back to openscad-test." >&2
+    openscad-test "${INFILES[@]}"
+fi

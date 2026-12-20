@@ -8,6 +8,10 @@
 // FileSummary: Mounts for LMxUU style linear bearings.
 //////////////////////////////////////////////////////////////////////
 
+_BOSL2_LINEAR_BEARINGS = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: linear_bearings.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
+
 include <screws.scad>
 
 
@@ -26,18 +30,19 @@ include <screws.scad>
 //   d = Diameter of linear bearing. (Default: 15)
 //   l = Length of linear bearing. (Default: 24)
 //   tab = Clamp tab height. (Default: 8)
-//   tabwall = Clamp Tab thickness. (Default: 5)
-//   wall = Wall thickness of clamp housing. (Default: 3)
 //   gap = Gap in clamp. (Default: 5)
+//   wall = Wall thickness of clamp housing. (Default: 3)
+//   tabwall = Clamp Tab thickness. (Default: 5)
 //   screwsize = Size of screw to use to tighten clamp. (Default: 3)
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   linear_bearing_housing(d=19, l=29, wall=2, tab=8, screwsize=2.5);
-module linear_bearing_housing(d=15, l=24, tab=8, gap=5, wall=3, tabwall=5, screwsize=3, anchor=BOTTOM, spin=0, orient=UP)
+module linear_bearing_housing(d=15, l=24, tab=8, gap=5, wall=3, tabwall=5, screwsize=3, _named, anchor=BOTTOM, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 7 are accepted)");
     od = d+2*wall;
     ogap = gap+2*tabwall;
     tabh = tab/2+od/2*sqrt(2)-ogap/2-1;
@@ -94,16 +99,17 @@ module linear_bearing_housing(d=15, l=24, tab=8, gap=5, wall=3, tabwall=5, screw
 // Description:
 //   Creates a rough model of a generic linear ball bearing cartridge.
 // Arguments:
-//   l/length = The length of the linear bearing cartridge.
-//   od = The outer diameter of the linear bearing cartridge.
-//   id = The inner diameter of the linear bearing cartridge.
+//   l/length = The length of the linear bearing cartridge.  Default: 24
+//   od = The outer diameter of the linear bearing cartridge.  Default: 15
+//   id = The inner diameter of the linear bearing cartridge.  Default: 8
 //   ---
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   linear_bearing(l=24, od=15, id=8);
-module linear_bearing(l, od=15, id=8, length, anchor=CTR, spin=0, orient=UP) {
+module linear_bearing(l, od=15, id=8, _named, length, anchor=CTR, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     l = first_defined([l, length, 24]);
     attachable(anchor,spin,orient, d=od, l=l) {
         color("silver") {
@@ -129,20 +135,21 @@ module linear_bearing(l, od=15, id=8, length, anchor=CTR, spin=0, orient=UP) {
 // Description:
 //   Creates a model of a clamp to hold a standard sized lmXuu linear bearing cartridge.
 // Arguments:
-//   size = Standard lmXuu inner size.
+//   size = Standard lmXuu inner size.  Default: 8
 //   tab = Clamp tab height.  Default: 7
-//   tabwall = Clamp Tab thickness.  Default: 5
-//   wall = Wall thickness of clamp housing.  Default: 3
 //   gap = Gap in clamp.  Default: 5
+//   wall = Wall thickness of clamp housing.  Default: 3
+//   tabwall = Clamp Tab thickness.  Default: 5
 //   screwsize = Size of screw to use to tighten clamp.  Default: 3
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   lmXuu_housing(size=10, wall=2, tab=6, screwsize=2.5);
-module lmXuu_housing(size=8, tab=7, gap=5, wall=3, tabwall=5, screwsize=3, anchor=BOTTOM, spin=0, orient=UP)
+module lmXuu_housing(size=8, tab=7, gap=5, wall=3, tabwall=5, screwsize=3, _named, anchor=BOTTOM, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 6 are accepted)");
     info = lmXuu_info(size);
     d = info[0];
     l = info[1];
@@ -160,14 +167,15 @@ module lmXuu_housing(size=8, tab=7, gap=5, wall=3, tabwall=5, screwsize=3, ancho
 // Description:
 //   Creates a model of an lmXuu linear ball bearing cartridge.
 // Arguments:
-//   size = Standard lmXuu inner size.
+//   size = Standard lmXuu inner size.  Default: 8
 //   ---
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top towards, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example:
 //   lmXuu_bearing(size=10);
-module lmXuu_bearing(size=8, anchor=CTR, spin=0, orient=UP) {
+module lmXuu_bearing(size=8, _named, anchor=CTR, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     info = lmXuu_info(size);
     linear_bearing(l=info[1], id=size, od=info[0], anchor=anchor, spin=spin, orient=orient) children();
 }

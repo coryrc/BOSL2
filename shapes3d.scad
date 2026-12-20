@@ -8,9 +8,14 @@
 // Includes:
 //   include <BOSL2/std.scad>
 // FileGroup: Basic Modeling
-// FileSummary: Attachable cubes, cylinders, spheres, ruler, and text.  Many can produce a VNF.
+// FileTitle: 3D Shapes
+// FileSummary: Attachable cubes, cylinders, spheres, and ruler, with support for rounding.  Many can produce a VNF.
 // FileFootnotes: STD=Included in std.scad
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_SHAPES3D = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: shapes3d.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 use <builtins.scad>
 
@@ -25,7 +30,7 @@ use <builtins.scad>
 // Usage: As Module (as in native OpenSCAD)
 //   cube(size, [center]);
 // Usage: With BOSL2 Attachment extensions
-//   cube(size, [center], [anchor=], [spin=], [orient=]) [ATTACHMENTS];
+//   cube(size, [center|anchor=], [spin=], [orient=]) [ATTACHMENTS];
 // Usage: As Function (BOSL2 extension)
 //   vnf = cube(size, ...);
 // Description:
@@ -33,10 +38,10 @@ use <builtins.scad>
 //   This module extends the built-in cube()` module by providing support for attachments and a function form.  
 //   When called as a function, returns a [VNF](vnf.scad) for a cube.
 // Arguments:
-//   size = The size of the cube.
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=FRONT+LEFT+BOTTOM`.
+//   size = The size of the cube.  Default: 1
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=FRONT+LEFT+BOTTOM`.  Default: `anchor=FRONT+LEFT+BOTTOM`
 //   ---
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `FRONT+LEFT+BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example: Simple cube.
@@ -55,20 +60,26 @@ use <builtins.scad>
 //   vnf = cube([20,40,50]);
 //   vnf_polyhedron(vnf);
 
-module cube(size=1, center, anchor, spin=0, orient=UP)
+module cube(size=1, center, _named, anchor, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
+    dummy = assert(num_defined([center,anchor])<2, "\nCannot give both center and anchor");
     anchor = get_anchor(anchor, center, -[1,1,1], -[1,1,1]);
-    size = force_list(size,3);      // Native cube prints a warning and gives a unit cube when parameters are bogus
+    size = force_list(size,3);
+    dummy2 = assert(is_vector(size,3) && all_nonnegative(size), "\nsize must be a positive scalar or 3-vector.");
     attachable(anchor,spin,orient, size=is_vector(size,3)?size:[1,1,1]) {
         _cube(size, center=true);
         children();
     }
 }
 
-function cube(size=1, center, anchor, spin=0, orient=UP) =
+function cube(size=1, center, _named, anchor, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         size = force_list(size,3)
     )
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([center,anchor])<2, "\nCannot give both center and anchor")
     assert(is_vector(size,3), "\nSize parameter cannot be converted to a 3-vector.")
     assert(all_positive(size), "\nAll size components must be positive.")
     let(
@@ -90,19 +101,176 @@ function cube(size=1, center, anchor, spin=0, orient=UP) =
 
 
 
+// Face order is private: X-, X+, Y-, Y+, Z-, Z+.
+function _cuboid_extra_face(i) = [for (a=[0:2]) a==floor(i/2) ? 2*(i%2)-1 : 0];
+
+function _cuboid_end_pair(value, name) =
+    assert(!is_list(value) || len(value)==2,
+           str("\n", name, " must be a scalar or a two-element [bottom, top] list."))
+    is_list(value) ? value : [value, undef];
+
+function _cuboid_end_settings(teardrop, clip_angle) =
+    let(
+        tp = _cuboid_end_pair(teardrop, "teardrop"),
+        cp = _cuboid_end_pair(clip_angle, "clip_angle"),
+        td = [for (i=[0:1])
+            let(v=tp[i])
+            assert(is_undef(v) || is_bool(v) || (is_finite(v) && v>0 && v<=90),
+                   str("\nteardrop at the ", i==0 ? "bottom" : "top",
+                       " must be false, true, undef, or an angle greater than 0 and at most 90."))
+            is_undef(v) || v==false ? false : v==true ? 45 : v
+        ],
+        ca = [for (i=[0:1])
+            let(v=cp[i])
+            assert(is_undef(v) || (is_finite(v) && v>0 && v<=90),
+                   str("\nclip_angle at the ", i==0 ? "bottom" : "top",
+                       " must be undef or an angle greater than 0 and at most 90."))
+            v
+        ]
+    )
+    assert(!td[0] || is_undef(ca[0]), "\nteardrop and clip_angle cannot both be enabled at the bottom.")
+    assert(!td[1] || is_undef(ca[1]), "\nteardrop and clip_angle cannot both be enabled at the top.")
+    [td, ca];
+
+function _cuboid_extra_key(face) =
+    is_string(face) && downcase(face)=="all" ? 6 :
+    let(matches=[for (i=[0:5]) if(face==_cuboid_extra_face(i)) i])
+    assert(len(matches)==1,
+           "\nEach extra selector must be LEFT, RIGHT, FRONT, BACK, BOT, TOP, or \"all\".")
+    matches[0];
+
+function _cuboid_extra_blocked(size, edges, treatment) =
+    treatment>=0 ? [false,false,false,false,false,false] :
+    [for (i=[0:5])
+        let(axis=floor(i/2), s=2*(i%2)-1)
+        axis<2 ?
+            any([for (a=[0:1], j=[0:3])
+                edges[a][j]>0 && EDGE_OFFSETS[a][j][axis]==s]) :
+            -treatment>size.z &&
+            any([for (a=[0:1], j=[0:3])
+                edges[a][j]>0 && EDGE_OFFSETS[a][j].z==-s])
+    ];
+
+function _cuboid_extra_values(extra, blocked) =
+    let(value=default(extra,0))
+    is_num(value) ?
+        assert(is_finite(value) && value>=0, "\nextra must be finite and nonnegative.")
+        [for (i=[0:5]) blocked[i] ? 0 : value] :
+    assert(is_list(value), "\nextra must be a nonnegative number or a list of [face, amount] pairs.")
+    let(
+        keys=[for (entry=value)
+            assert(is_list(entry) && len(entry)==2,
+                   "\nEach extra entry must be a [face, amount] pair.")
+            assert(is_finite(entry[1]) && entry[1]>=0,
+                   "\nEach extra amount must be finite and nonnegative.")
+            _cuboid_extra_key(entry[0])
+        ],
+        matches=[for (f=[0:6])
+            let(m=[for (i=[0:1:len(keys)-1]) if(keys[i]==f) i])
+            assert(len(m)<=1,
+                   f==6 ? "\nextra may specify \"all\" only once (ignoring case)." :
+                          str("\nextra repeats the ", ["LEFT","RIGHT","FRONT","BACK","BOT","TOP"][f], " face."))
+            m
+        ],
+        common=len(matches[6]) ? value[matches[6][0]][1] : 0
+    )
+    [for (i=[0:5])
+        let(explicit=len(matches[i])>0,
+            amount=explicit ? value[matches[i][0]][1] : common)
+        assert(!explicit || amount==0 || !blocked[i],
+               str("\nCannot extend ", ["LEFT","RIGHT","FRONT","BACK","BOT","TOP"][i],
+                   ": an external fillet or chamfer protrudes beyond its nominal plane."))
+        blocked[i] ? 0 : amount
+    ];
+
+// Extend selected boundaries of a positive box BEFORE subtracting flare cutters.
+// Each added slab overlaps this box internally.  Separate slabs do not fill the
+// region beyond two original face planes.
+module _cuboid_extra_box(center, dims, nominal, extra, eligible=[0,1,2,3,4,5]) {
+    translate(center) cube(dims, center=true);
+    for (i=eligible) {
+        a = floor(i/2);
+        s = 2*(i%2)-1;
+        onface = approx(center[a]+s*dims[a]/2, s*nominal[a]/2);
+        if (extra[i]>0 && onface) {
+            overlap = min(0.001, dims[a]/4);
+            depth = extra[i]+overlap;
+            pos = [for (j=[0:2])
+                j==a ? center[j]+s*(dims[j]+extra[i]-overlap)/2 : center[j]];
+            extdims = [for (j=[0:2]) j==a ? depth : dims[j]];
+            translate(pos) cube(extdims, center=true);
+        }
+    }
+}
+
+// A single closed polyhedron, including the straight continuation of the flare.
+module _cuboid_extra_chamfer_end(size, r, extra, side) {
+    sizes = [[size.x,size.y], [size.x+2*r,size.y+2*r],
+             if(extra>0) [size.x+2*r,size.y+2*r]];
+    zs = [size.z/2-r, size.z/2, if(extra>0) size.z/2+extra];
+    points = [for (k=[0:len(zs)-1], p=[[-1,-1],[1,-1],[1,1],[-1,1]])
+        [p.x*sizes[k].x/2, p.y*sizes[k].y/2, zs[k]]];
+    n = len(zs)-1;
+    faces = [[0,1,2,3], [4*n+3,4*n+2,4*n+1,4*n],
+        for (k=[0:n-1], j=[0:3])
+            [4*k+j,4*(k+1)+j,4*(k+1)+(j+1)%4,4*k+(j+1)%4]];
+    scale([1,1,side]) polyhedron(points,faces,convexity=4);
+}
+
+// Convex planar faces may collapse to a segment or point.  Keep those cases
+// until the final face hull, rather than introducing a geometric epsilon.
+function _cuboid_face_cross(a,b) = a.x*b.y-a.y*b.x;
+function _cuboid_face_hull(points) =
+    len(points)<3 ? points : [for(i=hull2d_path(points)) points[i]];
+function _cuboid_face_clip(poly,n,b,eps) =
+    len(poly)==0 ? [] :
+    let(d=[for(p=poly)p*n-b])
+    _cuboid_face_hull([for(i=[0:len(poly)-1])
+        let(j=(i+1)%len(poly))
+        each concat(d[i]<=eps ? [poly[i]] : [],
+            (d[i]< -eps && d[j]>eps) || (d[i]>eps && d[j]< -eps) ?
+                [poly[i]+(poly[j]-poly[i])*d[i]/(d[i]-d[j])] : [])]);
+function _cuboid_face_intersection(a,b,eps) =
+    len(a)==0 || len(b)==0 ? [] :
+    len(b)==1 ? (_cuboid_face_contains(a,b[0],eps) ? b : []) :
+    len(b)==2 ?
+        let(v=b[1]-b[0], n=[-v.y,v.x])
+        _cuboid_face_clip(
+            _cuboid_face_clip(
+                _cuboid_face_clip(_cuboid_face_clip(a,n,n*b[0],eps),-n,-n*b[0],eps),
+                v,v*b[1],eps),-v,-v*b[0],eps) :
+    _cuboid_face_clip_polygon(a,b,eps);
+function _cuboid_face_clip_polygon(a,b,eps,i=0) =
+    i==len(b) || len(a)==0 ? a :
+    let(v=b[(i+1)%len(b)]-b[i],
+        area=sum([for(j=[0:len(b)-1])_cuboid_face_cross(b[j],b[(j+1)%len(b)])]),
+        n=(area>0 ? 1 : -1)*[v.y,-v.x])
+    _cuboid_face_clip_polygon(_cuboid_face_clip(a,n,n*b[i],eps),b,eps,i+1);
+function _cuboid_face_contains(a,p,eps) =
+    len(a)==0 ? false : len(a)==1 ? norm(a[0]-p)<=eps :
+    len(a)==2 ? abs(_cuboid_face_cross(a[1]-a[0],p-a[0]))<=eps &&
+        (p-a[0])*(a[1]-a[0])>=-eps && (p-a[1])*(a[0]-a[1])>=-eps :
+    let(d=[for(i=[0:len(a)-1])_cuboid_face_cross(a[(i+1)%len(a)]-a[i],p-a[i])])
+    all([for(v=d)v>=-eps]) || all([for(v=d)v<=eps]);
+function _cuboid_face_intersections(faces,eps,i=1,out) =
+    i==len(faces) ? (is_undef(out)?faces[0]:out) :
+    _cuboid_face_intersections(faces,eps,i+1,
+        _cuboid_face_intersection(is_undef(out)?faces[0]:out,faces[i],eps));
+
+
 // Module: cuboid()
 // Synopsis: Creates a cube with chamfering and roundovers.
 // SynTags: Geom
 // Topics: Shapes (3D), Attachable
 // See Also: prismoid(), rounded_prism()
 // Usage: Standard Cubes
-//   cuboid(size, [anchor=], [spin=], [orient=]);
+//   cuboid(size, [anchor=], [spin=], [orient=], [extra=]);
 //   cuboid(size, p1=, ...);
 //   cuboid(p1=, p2=, ...);
 // Usage: Chamfered Cubes
-//   cuboid(size, [chamfer=], [edges=], [except=], [trimcorners=], ...);
+//   cuboid(size, [chamfer=], [edges=], [except=], [trimcorners=], [extra=], ...);
 // Usage: Rounded Cubes
-//   cuboid(size, [rounding=], [teardrop=], [edges=], [except=], [trimcorners=], ...);
+//   cuboid(size, [rounding=], [clip_angle=], [teardrop=], [edges=], [except=], [trimcorners=], [extra=], ...);
 // Usage: Attaching children
 //   cuboid(...) ATTACHMENTS;
 //
@@ -110,9 +278,23 @@ function cube(size=1, center, anchor, spin=0, orient=UP) =
 //   Creates a cube or cuboid object, with optional chamfering or rounding of edges and corners.
 //   You cannot mix chamfering and rounding: just one edge treatment with the same size applies to all selected edges.
 //   Negative chamfers and roundings can be applied to create external fillets, but they
-//   apply only to edges around the top or bottom faces.  If you specify an edge set other than "ALL"
-//   with negative roundings or chamfers then you will get an error.  See [Specifying Edges](attachments.scad#section-specifying-edges)
-//   for information on how to specify edge sets.
+//   apply only to edges around the top or bottom faces.  If you specify an edge set other than "ALL" that
+//   selects any Z-aligned edges than you will get an error.  See [Specifying Edges](attachments.scad#section-specifying-edges)
+//   for information on how to specify edge sets.  (If you need Z aligned fillets use {{edge_profile_asym()}}.  
+//   .
+//   The top and/or bottom edges can be rounded using teardrop rounding or clipped circle rounding, which prevents
+//   angles that are difficult for 3D printing.  If teardrop is set to a number then any bottom edges roundings
+//   are teardrops, rounded so the bottom edge does not exceed the specified number of degrees from the vertical.
+//   If you seat teardrop to true then the limit angle is 45 degrees.  If you give a pair `teardrop=[bot,top]` then it
+//   sets teardrop rounding for top and bottom edges.  You can set bot to zero or false if you only want teardrop rounding at the top.
+//   The clip_angle parameter operates similarly, but simply cuts off the circular rounding once it reaches the limiting angle.
+//   You can apply a teardrop at one end and clip_angle at the other.  Neither of these options affect negative roundings.  
+//   .
+//   To facilitate unions and intersections and avoid z-fighting you can use the `extra=` parameter, which extends
+//   specified faces without changing the anchoring of the shape.  A face cannot be extended if a negative fillet or chamfer
+//   extends beyond the plane of the face.  When `extra=k` that extends all eligible faces by `k`.
+//   You can also set extra to a list of `[face, amount]` pairs to select a specific set of faces, and you can
+//   set `["ALL", amount]` and the override some to zero, so `[["ALL",1], [TOP,0]]` would add extra to all the faces except the top.
 // Arguments:
 //   size = The size of the cube, a number or length 3 vector.
 //   ---
@@ -121,10 +303,11 @@ function cube(size=1, center, anchor, spin=0, orient=UP) =
 //   edges = Edges to mask.  See [Specifying Edges](attachments.scad#section-specifying-edges).  Default: all edges.
 //   except = Edges to explicitly NOT mask.  See [Specifying Edges](attachments.scad#section-specifying-edges).  Default: No edges.
 //   trimcorners = If true, rounds or chamfers corners where three chamfered/rounded edges meet.  Default: `true`
-//   teardrop = If given as a number, rounding around the bottom edge of the cuboid won't exceed this many degrees from vertical, altering to a chamfer at that angle.  If true, the limit angle is 45 degrees.  Default: `false`
-//   clip_angle = If given as a number, rounding around the bottom edge of the cuboid won't exceed this many degrees from vertical, with the rounding stopping at the bottom of the cuboid.  Default: (no clipping)
+//   teardrop = Limit positive rounding to this angle from vertical, continuing as a chamfer.  A scalar affects the bottom only; `[bottom, top]` sets both ends.  Each entry may be an angle in (0,90] or true for 45 degrees.  Default: `false`
+//   clip_angle = Limit positive rounding to this angle from vertical, ending the roundover when that angle is reached.  A scalar affects the bottom only; `[bottom, top]` sets both ends.  Each entry may be an angle in (0,90] or undef to disable.  Default: no clipping
+//   extra = Add extra distance to faces, invisible to anchoring, or differences and unions.  A scalar or list of `[face, amount]` pairs, optionally including `["all", amount]`.  Default: 0
 //   p1 = Align the cuboid's corner at `p1`, if given.  Forces `anchor=FRONT+LEFT+BOTTOM`.
-//   p2 = If given with `p1`, defines the cornerpoints of the cuboid.
+//   p2 = If given with `p1`, defines the top back right corner point of the cuboid, so `p1` and `p2` together specify the cuboid by its bounds.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
@@ -150,6 +333,10 @@ function cube(size=1, center, anchor, spin=0, orient=UP) =
 //   cuboid([30,40,50], rounding=10, teardrop=true);
 // Example(VPR=[100,0,25],VPD=180): Rounded Edges and Corners with Clipped Bottoms
 //   cuboid([30,40,50], rounding=10, clip_angle=40);
+// Example: Teardrop rounding at both ends.
+//   cuboid([30,40,20], rounding=3, teardrop=[true,true],$fn=32);
+// Example: Clip only the top roundover.
+//   cuboid([30,40,20], rounding=3, clip_angle=[undef,40],$fn=32);
 // Example: Rounded Edges, Untrimmed Corners
 //   cuboid([30,40,50], rounding=10, trimcorners=false);
 // Example: Chamferring Selected Edges
@@ -192,10 +379,15 @@ function cube(size=1, center, anchor, spin=0, orient=UP) =
 //   cuboid([40,20,10], rounding=20, edges=[FWD+RIGHT,BACK+LEFT]);
 // Example: Standard anchors
 //   cuboid(40) show_anchors();
-
+// Example: Add extra to all faces
+//   cuboid([30,40,20], rounding=3, $fn=32, extra=4);
+// Example: Add different extra amounts to just two faces
+//   cuboid([30,40,20], chamfer=2, extra=[[LEFT,3],[RIGHT,7]]);
+// Example: Using extra with a negative rounding
+//   cuboid([30,40,20], rounding=-3, $fn=32, edges=BOT, extra=4);
 module cuboid(
     size,
-    p1, p2,
+    _named, p1, p2,
     chamfer,
     rounding,
     edges=EDGES_ALL,
@@ -206,8 +398,10 @@ module cuboid(
     clip_angle,
     anchor=CENTER,
     spin=0,
-    orient=UP
+    orient=UP,
+    extra=0
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     module trunc_cube(s,corner) {
         multmatrix(
             (corner.x<0? xflip() : ident(4)) *
@@ -220,34 +414,79 @@ module cuboid(
             [[0,1,2],[2,5,0],[0,5,6],[0,6,3],[0,3,4],[0,4,1],[1,4,2],[3,6,4],[5,2,6],[2,4,6]]
         );
     }
-    module xtcyl(l,r) {
+    module xtcyl_end(l,r,teardrop,clip_angle) {
         if (teardrop) {
             teardrop(r=r, l=l, cap_h=r, ang=teardrop, spin=90, orient=DOWN);
         } else if (is_finite(clip_angle)) {
             cap_h = r * sin(clip_angle);
-            down(r-cap_h) teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=90, orient=DOWN);
+            hull() {
+                teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=90, orient=DOWN);
+                down(r-cap_h) teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=90, orient=DOWN);
+            }
         } else {
             yrot(90) cyl(l=l, r=r);
         }
     }
-    module ytcyl(l,r) {
+    module ytcyl_end(l,r,teardrop,clip_angle) {
         if (teardrop) {
             teardrop(r=r, l=l, cap_h=r, ang=teardrop, spin=0, orient=DOWN);
         } else if (is_finite(clip_angle)) {
             cap_h = r * sin(clip_angle);
-            down(r-cap_h) teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=0, orient=DOWN);
+            hull() {
+                teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=0, orient=DOWN);
+                down(r-cap_h) teardrop(r=r, l=l, cap_h=cap_h, ang=clip_angle, spin=0, orient=DOWN);
+            }
         } else {
             zrot(90) yrot(90) cyl(l=l, r=r);
         }
     }
-    module tsphere(r) {
+    module tsphere_end(r,teardrop,clip_angle) {
         if (teardrop) {
             onion(r=r, cap_h=r, ang=teardrop, orient=DOWN);
         } else if (is_finite(clip_angle)) {
             cap_h = r * sin(clip_angle);
-            down(r-cap_h) onion(r=r, cap_h=cap_h, ang=clip_angle, orient=DOWN);
+            hull() {
+                onion(r=r, cap_h=cap_h, ang=clip_angle, orient=DOWN);
+                down(r-cap_h) onion(r=r, cap_h=cap_h, ang=clip_angle, orient=DOWN);
+            }
         } else {
             spheroid(r=r, style="octa", orient=DOWN);
+        }
+    }
+    module xtcyl(l,r) {
+        if (!end_settings[0][1] && is_undef(end_settings[1][1])) {
+            xtcyl_end(l,r,end_settings[0][0],end_settings[1][0]);
+        } else if (!end_settings[0][0] && is_undef(end_settings[1][0])) {
+            zflip() xtcyl_end(l,r,end_settings[0][1],end_settings[1][1]);
+        } else {
+            hull() {
+                xtcyl_end(l,r,end_settings[0][0],end_settings[1][0]);
+                zflip() xtcyl_end(l,r,end_settings[0][1],end_settings[1][1]);
+            }
+        }
+    }
+    module ytcyl(l,r) {
+        if (!end_settings[0][1] && is_undef(end_settings[1][1])) {
+            ytcyl_end(l,r,end_settings[0][0],end_settings[1][0]);
+        } else if (!end_settings[0][0] && is_undef(end_settings[1][0])) {
+            zflip() ytcyl_end(l,r,end_settings[0][1],end_settings[1][1]);
+        } else {
+            hull() {
+                ytcyl_end(l,r,end_settings[0][0],end_settings[1][0]);
+                zflip() ytcyl_end(l,r,end_settings[0][1],end_settings[1][1]);
+            }
+        }
+    }
+    module tsphere(r) {
+        if (!end_settings[0][1] && is_undef(end_settings[1][1])) {
+            tsphere_end(r,end_settings[0][0],end_settings[1][0]);
+        } else if (!end_settings[0][0] && is_undef(end_settings[1][0])) {
+            zflip() tsphere_end(r,end_settings[0][1],end_settings[1][1]);
+        } else {
+            hull() {
+                tsphere_end(r,end_settings[0][0],end_settings[1][0]);
+                zflip() tsphere_end(r,end_settings[0][1],end_settings[1][1]);
+            }
         }
     }
     module corner_shape(corner) {
@@ -343,11 +582,318 @@ module cuboid(
             }
         }
     }
+    // Extract the flat boundary from the same discretized primitives used by
+    // base_shape().  This avoids CSG projection at coincident face planes.
+    function kernel_end_points(kind, r, td, ca) =
+        kind==3 ? (
+            td ? onion(r=r,cap_h=r,ang=td,orient=DOWN)[0] :
+            is_finite(ca) ?
+                let(h=r*sin(ca), p=onion(r=r,cap_h=h,ang=ca,orient=DOWN)[0])
+                concat(p,[for(v=p) v-[0,0,r-h]]) :
+            spheroid(r=r,style="octa",orient=DOWN)[0]
+        ) : kind==2 ? cyl(l=2*r,r=r)[0] : (
+            td ? teardrop(r=r,l=2*r,cap_h=r,ang=td,spin=kind==0?90:0,orient=DOWN)[0] :
+            is_finite(ca) ?
+                let(h=r*sin(ca), p=teardrop(r=r,l=2*r,cap_h=h,ang=ca,spin=kind==0?90:0,orient=DOWN)[0])
+                concat(p,[for(v=p) v-[0,0,r-h]]) :
+            [for(v=cyl(l=2*r,r=r)[0]) kind==0 ? [v.z,v.y,-v.x] : [-v.y,v.z,-v.x]]
+        );
+    function kernel_points(kind,r) =
+        !end_settings[0][1] && is_undef(end_settings[1][1]) ?
+            kernel_end_points(kind,r,end_settings[0][0],end_settings[1][0]) :
+        !end_settings[0][0] && is_undef(end_settings[1][0]) ?
+            [for(p=kernel_end_points(kind,r,end_settings[0][1],end_settings[1][1])) [p.x,p.y,-p.z]] :
+        concat(kernel_end_points(kind,r,end_settings[0][0],end_settings[1][0]),
+            [for(p=kernel_end_points(kind,r,end_settings[0][1],end_settings[1][1])) [p.x,p.y,-p.z]]);
+    function kernel_face(points,axis,side,r) =
+        let(axes=[for(a=[0:2])if(a!=axis)a], eps=1e-9*max(1,r))
+        _cuboid_face_hull([for(p=points) if(abs(p[axis]-side*r)<eps) [p[axes[0]],p[axes[1]]]]);
+    function corner_face(corner,axis,kfaces,r) =
+        let(
+            e=_corner_edges(edges,corner), cnt=sum(e),
+            axes=[for(a=[0:2])if(a!=axis)a],
+            eps=1e-9*max(1,r), m=0.01,
+            octant=[for(p=[[0,0],[r,0],[r,r],[0,r]])
+                [p.x*corner[axes[0]],p.y*corner[axes[1]]]],
+            raw=cnt==0 ?
+                [for(p=[[r-m,r-m],[r,r-m],[r,r],[r-m,r]])
+                    [p.x*corner[axes[0]],p.y*corner[axes[1]]]] :
+                cnt==3 && trimcorners ? kfaces[3] :
+                _cuboid_face_intersections([for(a=[0:2])if(e[a])kfaces[a]],eps),
+            clipped=cnt==0 ? raw : _cuboid_face_intersection(raw,octant,eps),
+            // A one-edge seed is a short cylinder at the outer end of that
+            // edge, intersected with the original thin quarter-arc mask.
+            along=cnt==1 ? [for(a=[0:2])if(e[a])a][0] : undef,
+            limited=cnt!=1 ? clipped : along==axis ?
+                _cuboid_face_clip(clipped,[-corner[axes[0]],-corner[axes[1]]],-0.999*r,eps) :
+                _cuboid_face_clip(clipped,
+                    [for(a=axes)a==along ? -corner[a] : 0],-(r-m),eps),
+            center=v_mul(corner,size/2-[r,r,r])
+        ) [for(p=limited) p+[center[axes[0]],center[axes[1]]]];
+    function flat_face(axis,side,r) =
+        let(
+            axes=[for(a=[0:2])if(a!=axis)a],
+            rect=[[-1,-1],[1,-1],[1,1],[-1,1]],
+            inner=[for(v=size)max(0.001,v-2*r)]
+        )
+        r==0 ? [for(p=rect)[p.x*size[axes[0]]/2,p.y*size[axes[1]]/2]] :
+        is_finite(chamfer) && edges==EDGES_ALL && trimcorners ?
+            [for(p=rect)[p.x*inner[axes[0]]/2,p.y*inner[axes[1]]/2]] :
+        let(
+            $fn=is_finite(chamfer)?4:quantup(segs(r),4),
+            kfaces=[for(k=[0:3])kernel_face(kernel_points(k,r),axis,side,r)],
+            eps=1e-9*max(1,r)
+        )
+        edges==EDGES_ALL ?
+            let(kface=trimcorners ? kfaces[3] : _cuboid_face_intersections([kfaces[0],kfaces[1],kfaces[2]],eps))
+            _cuboid_face_hull([for(p=rect,q=kface) q+[p.x*inner[axes[0]]/2,p.y*inner[axes[1]]/2]]) :
+            _cuboid_face_hull([for(x=[-1,1],y=[-1,1],z=[-1,1])
+                let(c=[x,y,z]) if(c[axis]==side) each corner_face(c,axis,kfaces,r)]);
+    module base_shape() {
+        if (is_finite(chamfer) && !approx(chamfer,0)) {
+            if (edges == EDGES_ALL && trimcorners) {
+                if (chamfer<0) {
+                    cube(size, center=true) {
+                        attach(TOP,overlap=0) prismoid([size.x,size.y], [size.x-2*chamfer,size.y-2*chamfer], h=-chamfer, anchor=TOP);
+                        attach(BOT,overlap=0) prismoid([size.x,size.y], [size.x-2*chamfer,size.y-2*chamfer], h=-chamfer, anchor=TOP);
+                    }
+                } else {
+                    isize = [for (v = size) max(0.001, v-2*chamfer)];
+                    hull() {
+                        cube([ size.x, isize.y, isize.z], center=true);
+                        cube([isize.x,  size.y, isize.z], center=true);
+                        cube([isize.x, isize.y,  size.z], center=true);
+                    }
+                }
+            } else if (chamfer<0) {
+                checks = assert(edges == EDGES_ALL || edges[2] == [0,0,0,0], "\nCannot use negative chamfer with Z aligned edges.");
+                ach = abs(chamfer);
+                cube(size, center=true);
+                // External-Chamfer mask edges
+                difference() {
+                    union() {
+                        for (i = [0:3], axis=[0:1]) {
+                            if (edges[axis][i]>0) {
+                                vec = EDGE_OFFSETS[axis][i];
+                                translate(v_mul(vec/2, size+[ach,ach,-ach])) {
+                                    rotate(majrots[axis]) {
+                                        cube([ach, ach, size[axis]], center=true);
+                                    }
+                                }
+                            }
+                        }
+                        // Add multi-edge corners.
+                        if (trimcorners) {
+                            for (za=[-1,1], ya=[-1,1], xa=[-1,1]) {
+                                ce = _corner_edges(edges, [xa,ya,za]);
+                                if (ce.x + ce.y > 1) {
+                                    translate(v_mul([xa,ya,za]/2, size+[ach-0.01,ach-0.01,-ach])) {
+                                        cube([ach+0.01,ach+0.01,ach], center=true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Remove bevels from overhangs.
+                    for (i = [0:3], axis=[0:1]) {
+                        if (edges[axis][i]>0) {
+                            vec = EDGE_OFFSETS[axis][i];
+                            translate(v_mul(vec/2, size+[2*ach,2*ach,-2*ach])) {
+                                rotate(majrots[axis]) {
+                                    zrot(45) cube([ach*sqrt(2), ach*sqrt(2), size[axis]+2.1*ach], center=true);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                hull() {
+                    corner_shape([-1,-1,-1]);
+                    corner_shape([ 1,-1,-1]);
+                    corner_shape([-1, 1,-1]);
+                    corner_shape([ 1, 1,-1]);
+                    corner_shape([-1,-1, 1]);
+                    corner_shape([ 1,-1, 1]);
+                    corner_shape([-1, 1, 1]);
+                    corner_shape([ 1, 1, 1]);
+                }
+            }
+        } else if (is_finite(rounding) && !approx(rounding,0)) {
+            sides = quantup(segs(rounding),4);
+            if (edges == EDGES_ALL) {
+                if(rounding<0) {
+                    cube(size, center=true);
+                    zflip_copy() {
+                        up(size.z/2) {
+                            difference() {
+                                down(-rounding/2) cube([size.x-2*rounding, size.y-2*rounding, -rounding], center=true);
+                                down(-rounding) {
+                                    ycopies(size.y-2*rounding) xcyl(l=size.x-3*rounding, r=-rounding);
+                                    xcopies(size.x-2*rounding) ycyl(l=size.y-3*rounding, r=-rounding);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    isize = [for (v = size) max(0.001, v-2*rounding)];
+                    minkowski() {
+                        cube(isize, center=true);
+                        if (trimcorners) {
+                            tsphere(r=rounding, $fn=sides);
+                        } else {
+                            intersection() {
+                                xtcyl(r=rounding, l=rounding*2, $fn=sides);
+                                ytcyl(r=rounding, l=rounding*2, $fn=sides);
+                                cyl(r=rounding, h=rounding*2, $fn=sides);
+                            }
+                        }
+                    }
+                }
+            } else if (rounding<0) {
+                checks = assert(edges == EDGES_ALL || edges[2] == [0,0,0,0], "\nCannot use negative rounding with Z aligned edges.");
+                ard = abs(rounding);
+                cube(size, center=true);
+                $fn = quantup(segs(rounding),4);
+                // External-Rounding mask edges
+                difference() {
+                    union() {
+                        for (i = [0:3], axis=[0:1]) {
+                            if (edges[axis][i]>0) {
+                                vec = EDGE_OFFSETS[axis][i];
+                                translate(v_mul(vec/2, size+[ard,ard,-ard]-[0.01,0.01,0])) {
+                                    rotate(majrots[axis]) {
+                                        cube([ard, ard, size[axis]], center=true);
+                                    }
+                                }
+                            }
+                        }
+                        // Add multi-edge corners.
+                        if (trimcorners) {
+                            for (za=[-1,1], ya=[-1,1], xa=[-1,1]) {
+                                ce = _corner_edges(edges, [xa,ya,za]);
+                                if (ce.x + ce.y > 1) {
+                                    translate(v_mul([xa,ya,za]/2, size+[ard-0.01,ard-0.01,-ard])) {
+                                        cube([ard+0.01,ard+0.01,ard], center=true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Remove roundings from overhangs.
+                    for (i = [0:3], axis=[0:1]) {
+                        if (edges[axis][i]>0) {
+                            vec = EDGE_OFFSETS[axis][i];
+                            translate(v_mul(vec/2, size+[2*ard,2*ard,-2*ard])) {
+                                rotate(majrots[axis]) {
+                                    cyl(l=size[axis]+2.1*ard, r=ard);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                hull() {
+                    corner_shape([-1,-1,-1]);
+                    corner_shape([ 1,-1,-1]);
+                    corner_shape([-1, 1,-1]);
+                    corner_shape([ 1, 1,-1]);
+                    corner_shape([-1,-1, 1]);
+                    corner_shape([ 1,-1, 1]);
+                    corner_shape([-1, 1, 1]);
+                    corner_shape([ 1, 1, 1]);
+                }
+            }
+        } else {
+            cube(size=size, center=true);
+        }
+    }
+    module face_extensions(extensions,rr) {
+        // The all-edge Minkowski branch retains the existing 0.001 core
+        // at a limiting radius.  Cut at its actual supporting plane.
+        halfsize = is_finite(rounding) && rounding>0 && edges==EDGES_ALL ?
+            [for (v=size) (max(0.001,v-2*rounding)+2*rounding)/2] : size/2;
+        for (i=[0:5]) if (extensions[i]>0) {
+            a = floor(i/2);
+            side = 2*(i%2)-1;
+            profile = flat_face(a,side,rr);
+            overlap = min(0.001, size[a]/1000,
+                          rr>0 ? rr/1000 : size[a]/1000);
+            // The face profile uses the remaining axes in ascending order.
+            matrix = a==0 ? [[0,0,1,0],[1,0,0,0],[0,1,0,0],[0,0,0,1]] :
+                     a==1 ? [[1,0,0,0],[0,0,1,0],[0,1,0,0],[0,0,0,1]] : ident(4);
+            if (len(profile)>=3)
+                multmatrix(matrix) translate([0,0,side*halfsize[a]])
+                    scale([1,1,side]) down(overlap)
+                        linear_extrude(height=extensions[i]+overlap,convexity=8)
+                            polygon(profile);
+        }
+    }
+    module extended_flares(extensions) {
+        r = -first_defined([chamfer,rounding]);
+        isround = is_finite(rounding);
+        checks = assert(edges==EDGES_ALL || edges[2]==[0,0,0,0],
+                        "\nCannot use negative rounding or chamfer with Z aligned edges.");
+        _cuboid_extra_box([0,0,0], size, size, extensions);
+        if (!isround && edges==EDGES_ALL && trimcorners) {
+            for (s=[-1,1])
+                _cuboid_extra_chamfer_end(size,r,extensions[s<0 ? 4 : 5],s);
+        } else if (isround && edges==EDGES_ALL) {
+            // Preserve the all-edge branch's original footprint and facets.
+            for (s=[-1,1]) difference() {
+                _cuboid_extra_box([0,0,s*(size.z-r)/2],
+                                  [size.x+2*r,size.y+2*r,r], size,
+                                  extensions, [s<0 ? 4 : 5]);
+                translate([0,0,s*(size.z/2-r)]) {
+                    ycopies(size.y+2*r) xcyl(l=size.x+3*r, r=r);
+                    xcopies(size.x+2*r) ycyl(l=size.y+3*r, r=r);
+                }
+            }
+        } else {
+            $fn = isround ? quantup(segs(rounding),4) : $fn;
+            difference() {
+                union() {
+                    for (axis=[0:1], i=[0:3]) if (edges[axis][i]>0) {
+                        vec = EDGE_OFFSETS[axis][i];
+                        // The rounding branch's small inward displacement
+                        // is retained.  Chamfer strips also overlap the core,
+                        // but only inside material already present there.
+                        inset = isround ? 0.01 : min(0.002,r/2);
+                        c = v_mul(vec/2,size+[r,r,-r]-[inset,inset,0]);
+                        d = [for (j=[0:2]) j==axis ? size[axis] :
+                                  j==2 || isround ? r : r+inset];
+                        _cuboid_extra_box(c,d,size,extensions,
+                            [2*axis,2*axis+1,vec.z<0 ? 4 : 5]);
+                    }
+                    if (trimcorners) for (z=[-1,1], y=[-1,1], x=[-1,1]) {
+                        ce = _corner_edges(edges,[x,y,z]);
+                        if (ce.x+ce.y>1)
+                            _cuboid_extra_box(
+                                v_mul([x,y,z]/2,size+[r-0.01,r-0.01,-r]),
+                                [r+0.01,r+0.01,r],size,extensions,[z<0 ? 4 : 5]);
+                    }
+                }
+                // Side-face continuations need the same cylindrical/bevel
+                // cut along their entire new length.  End-plane cutters
+                // retain their original transverse position and radius.
+                for (axis=[0:1], i=[0:3]) if (edges[axis][i]>0) {
+                    vec = EDGE_OFFSETS[axis][i];
+                    shift = [for (j=[0:2]) j==axis ?
+                        (extensions[2*axis+1]-extensions[2*axis])/2 : 0];
+                    len = size[axis]+2.1*r+extensions[2*axis]+extensions[2*axis+1];
+                    translate(v_mul(vec/2,size+[2*r,2*r,-2*r])+shift)
+                        rotate(majrots[axis])
+                            if (isround) cyl(l=len,r=r);
+                            else zrot(45) cube([r*sqrt(2),r*sqrt(2),len],center=true);
+                }
+            }
+        }
+    }
+    majrots = [[0,90,0], [90,0,0], [0,0,0]];
     sizecheck = assert(num_defined([size,p1,p2])!=3, "\nCannot give size if p2 is given (did you forget brackets on the size argument?)")
                 assert(is_def(p1) || is_undef(p2), "\nIf p2 is given you must also give p1.");
     size = force_list(default(size,1),3);
     edges = _edges(edges, except=first_defined([except_edges,except]));
-    teardrop = is_bool(teardrop)&&teardrop? 45 : teardrop;
+    end_settings = _cuboid_end_settings(teardrop,clip_angle);
     chamfer = approx(chamfer,0) ? undef : chamfer;
     rounding = approx(rounding,0) ? undef : rounding;
     checks =
@@ -356,20 +902,20 @@ module cuboid(
         assert(is_undef(chamfer) || is_finite(chamfer),"\n'chamfer' must be a finite value.")
         assert(is_undef(rounding) || is_finite(rounding),"\n'rounding' must be a finite value.")
         assert(is_undef(rounding) || is_undef(chamfer), "\nCannot specify nonzero value for both chamfer and rounding.")
-        assert(teardrop==false || (is_finite(teardrop) && teardrop>0 && teardrop<=90), "\n'teardrop' must be either false or an angle number between 0 and 90.")
-        assert(clip_angle==undef || (is_finite(clip_angle) && clip_angle>0 && clip_angle<=90), "\nclip_angle must be either false or an angle number between 0 and 90.")
-        assert(!teardrop || clip_angle==undef, "\nteardrop= and clip_angle= are mutually exclusive features.")
         assert(is_undef(p1) || is_vector(p1,3), "\np1 must be a 3-vector.")
         assert(is_undef(p2) || is_vector(p2,3), "\np2 must be a 3-vector.")
-        assert(is_bool(trimcorners));
+        assert(is_bool(trimcorners), "\ntrimcorners must be boolean.")
+        assert(is_list(end_settings), "\nInvalid cuboid end settings.");
     if (!is_undef(p1)) {
         if (!is_undef(p2)) {
             translate(pointlist_bounds([p1,p2])[0]) {
-                cuboid(size=v_abs(p2-p1), chamfer=chamfer, rounding=rounding, edges=edges, trimcorners=trimcorners, anchor=-[1,1,1]) children();
+                cuboid(size=v_abs(p2-p1), chamfer=chamfer, rounding=rounding, edges=edges, trimcorners=trimcorners,
+                       teardrop=teardrop, clip_angle=clip_angle, anchor=-[1,1,1], spin=spin, orient=orient, extra=extra) children();
             }
         } else {
             translate(p1) {
-                cuboid(size=size, chamfer=chamfer, rounding=rounding, edges=edges, trimcorners=trimcorners, anchor=-[1,1,1]) children();
+                cuboid(size=size, chamfer=chamfer, rounding=rounding, edges=edges, trimcorners=trimcorners,
+                       teardrop=teardrop, clip_angle=clip_angle, anchor=-[1,1,1], spin=spin, orient=orient, extra=extra) children();
             }
         }
     } else {
@@ -405,168 +951,17 @@ module cuboid(
                 assert(minz <= size.z, "\nRounding or chamfering too large for cuboid size in the Z axis.")
             ;
         }
-        majrots = [[0,90,0], [90,0,0], [0,0,0]];
+        blocked = _cuboid_extra_blocked(size,edges,first_defined([chamfer,rounding,0]));
+        extensions = _cuboid_extra_values(extra,blocked);
+        extension_check = assert(is_vector(extensions,6), "\nInvalid cuboid extra specification.");
         attachable(anchor,spin,orient, size=size) {
-            if (is_finite(chamfer) && !approx(chamfer,0)) {
-                if (edges == EDGES_ALL && trimcorners) {
-                    if (chamfer<0) {
-                        cube(size, center=true) {
-                            attach(TOP,overlap=0) prismoid([size.x,size.y], [size.x-2*chamfer,size.y-2*chamfer], h=-chamfer, anchor=TOP);
-                            attach(BOT,overlap=0) prismoid([size.x,size.y], [size.x-2*chamfer,size.y-2*chamfer], h=-chamfer, anchor=TOP);
-                        }
-                    } else {
-                        isize = [for (v = size) max(0.001, v-2*chamfer)];
-                        hull() {
-                            cube([ size.x, isize.y, isize.z], center=true);
-                            cube([isize.x,  size.y, isize.z], center=true);
-                            cube([isize.x, isize.y,  size.z], center=true);
-                        }
-                    }
-                } else if (chamfer<0) {
-                    checks = assert(edges == EDGES_ALL || edges[2] == [0,0,0,0], "\nCannot use negative chamfer with Z aligned edges.");
-                    ach = abs(chamfer);
-                    cube(size, center=true);
-
-                    // External-Chamfer mask edges
-                    difference() {
-                        union() {
-                            for (i = [0:3], axis=[0:1]) {
-                                if (edges[axis][i]>0) {
-                                    vec = EDGE_OFFSETS[axis][i];
-                                    translate(v_mul(vec/2, size+[ach,ach,-ach])) {
-                                        rotate(majrots[axis]) {
-                                            cube([ach, ach, size[axis]], center=true);
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Add multi-edge corners.
-                            if (trimcorners) {
-                                for (za=[-1,1], ya=[-1,1], xa=[-1,1]) {
-                                    ce = _corner_edges(edges, [xa,ya,za]);
-                                    if (ce.x + ce.y > 1) {
-                                        translate(v_mul([xa,ya,za]/2, size+[ach-0.01,ach-0.01,-ach])) {
-                                            cube([ach+0.01,ach+0.01,ach], center=true);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Remove bevels from overhangs.
-                        for (i = [0:3], axis=[0:1]) {
-                            if (edges[axis][i]>0) {
-                                vec = EDGE_OFFSETS[axis][i];
-                                translate(v_mul(vec/2, size+[2*ach,2*ach,-2*ach])) {
-                                    rotate(majrots[axis]) {
-                                        zrot(45) cube([ach*sqrt(2), ach*sqrt(2), size[axis]+2.1*ach], center=true);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    hull() {
-                        corner_shape([-1,-1,-1]);
-                        corner_shape([ 1,-1,-1]);
-                        corner_shape([-1, 1,-1]);
-                        corner_shape([ 1, 1,-1]);
-                        corner_shape([-1,-1, 1]);
-                        corner_shape([ 1,-1, 1]);
-                        corner_shape([-1, 1, 1]);
-                        corner_shape([ 1, 1, 1]);
-                    }
+            union() {
+                if (max(extensions)==0) base_shape();
+                else if (first_defined([chamfer,rounding,0])<0) extended_flares(extensions);
+                else {
+                    base_shape();
+                    face_extensions(extensions,rr);
                 }
-            } else if (is_finite(rounding) && !approx(rounding,0)) {
-                sides = quantup(segs(rounding),4);
-                if (edges == EDGES_ALL) {
-                    if(rounding<0) {
-                        cube(size, center=true);
-                        zflip_copy() {
-                            up(size.z/2) {
-                                difference() {
-                                    down(-rounding/2) cube([size.x-2*rounding, size.y-2*rounding, -rounding], center=true);
-                                    down(-rounding) {
-                                        ycopies(size.y-2*rounding) xcyl(l=size.x-3*rounding, r=-rounding);
-                                        xcopies(size.x-2*rounding) ycyl(l=size.y-3*rounding, r=-rounding);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        isize = [for (v = size) max(0.001, v-2*rounding)];
-                        minkowski() {
-                            cube(isize, center=true);
-                            if (trimcorners) {
-                                tsphere(r=rounding, $fn=sides);
-                            } else {
-                                intersection() {
-                                    xtcyl(r=rounding, l=rounding*2, $fn=sides);
-                                    ytcyl(r=rounding, l=rounding*2, $fn=sides);
-                                    cyl(r=rounding, h=rounding*2, $fn=sides);
-                                }
-                            }
-                        }
-                    }
-                } else if (rounding<0) {
-                    checks = assert(edges == EDGES_ALL || edges[2] == [0,0,0,0], "\nCannot use negative rounding with Z aligned edges.");
-                    ard = abs(rounding);
-                    cube(size, center=true);
-
-                    // External-Rounding mask edges
-                    difference() {
-                        union() {
-                            for (i = [0:3], axis=[0:1]) {
-                                if (edges[axis][i]>0) {
-                                    vec = EDGE_OFFSETS[axis][i];
-                                    translate(v_mul(vec/2, size+[ard,ard,-ard]-[0.01,0.01,0])) {
-                                        rotate(majrots[axis]) {
-                                            cube([ard, ard, size[axis]], center=true);
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Add multi-edge corners.
-                            if (trimcorners) {
-                                for (za=[-1,1], ya=[-1,1], xa=[-1,1]) {
-                                    ce = _corner_edges(edges, [xa,ya,za]);
-                                    if (ce.x + ce.y > 1) {
-                                        translate(v_mul([xa,ya,za]/2, size+[ard-0.01,ard-0.01,-ard])) {
-                                            cube([ard+0.01,ard+0.01,ard], center=true);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Remove roundings from overhangs.
-                        for (i = [0:3], axis=[0:1]) {
-                            if (edges[axis][i]>0) {
-                                vec = EDGE_OFFSETS[axis][i];
-                                translate(v_mul(vec/2, size+[2*ard,2*ard,-2*ard])) {
-                                    rotate(majrots[axis]) {
-                                        cyl(l=size[axis]+2.1*ard, r=ard);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    hull() {
-                        corner_shape([-1,-1,-1]);
-                        corner_shape([ 1,-1,-1]);
-                        corner_shape([-1, 1,-1]);
-                        corner_shape([ 1, 1,-1]);
-                        corner_shape([-1,-1, 1]);
-                        corner_shape([ 1,-1, 1]);
-                        corner_shape([-1, 1, 1]);
-                        corner_shape([ 1, 1, 1]);
-                    }
-                }
-            } else {
-                cube(size=size, center=true);
             }
             children();
         }
@@ -705,13 +1100,14 @@ function cuboid(
 
 module prismoid(
     size1=undef, size2=undef, h, shift=[undef,undef],
-    xang, yang,
+    _named, xang, yang,
     rounding=0, rounding1, rounding2,
     chamfer=0, chamfer1, chamfer2,
     l, height, length, center,
     anchor, spin=0, orient=UP
 )
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     vnf_s1_s2_shift = prismoid(
         size1=size1, size2=size2, h=h, shift=shift,
         xang=xang, yang=yang, 
@@ -729,14 +1125,15 @@ module prismoid(
 }
 
 function prismoid(
-    size1, size2, h, shift=[0,0],
-    rounding=0, rounding1, rounding2,
+    size1, size2, h, shift=[undef,undef],
+    _named, rounding=0, rounding1, rounding2,
     chamfer=0, chamfer1, chamfer2,
     l, height, length, center,
     anchor=DOWN, spin=0, orient=UP, xang, yang,
     _return_dim=false
     
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     assert(is_undef(shift) || is_num(shift) || len(shift)==2, "\nshift must be a number or list of length 2.")
     assert(is_undef(size1) || is_num(size1) || len(size1)==2, "\nsize1 must be a number or list of length 2.")
     assert(is_undef(size2) || is_num(size2) || len(size2)==2, "\nsize2 must be a number or list of length 2.")  
@@ -822,7 +1219,7 @@ function prismoid(
 // Topics: Textures, Rounding, Chamfers, Shapes (3D), Attachable 
 // See Also: cyl(), rounded_prism(), texture(), linear_sweep(), EDGE(), FACE()
 // Usage: Normal prisms
-//   regular_prism(n, h|l=|height=|length=, r, [center=], [realign=]) [ATTACHMENTS];
+//   regular_prism(n, h|l=|height=|length=, r, [center=|anchor=], [realign=]) [ATTACHMENTS];
 //   regular_prism(n, h|l=|height=|length=, d=|id=|od=|ir=|or=|side=, ...) [ATTACHMENTS];
 //   regular_prism(n, h|l=|height=|length=, r1=|d1=|id1=|od1=|ir1=|or1=|side1=,r2=|d2=|id2=|od2=|ir2=|or2=|side2=, ...) [ATTACHMENTS];
 // Usage: Chamferred end prisms
@@ -838,7 +1235,10 @@ function prismoid(
 // Usage: Textured prisms
 //   regular_prism(n, h, r, texture=, [tex_size=]|[tex_reps=], [tex_depth=], [tex_rot=], [tex_samples=], [style=], [tex_inset=], ...);
 // Usage: Called as a function to get a VNF
-//   vnf = rounded_prism(...);
+//   vnf = regular_prism(...);
+// Usage: Angle-defined prisms
+//   regular_prism(n, h, r1=|d1=, ang=, ...) [ATTACHMENTS];
+//   regular_prism(n, r1=|d1=, r2=|d2=, ang=, ...) [ATTACHMENTS];
 // Description:
 //   Creates a prism whose ends are similar `n`-sided regular polygons, with optional rounding, chamfers or textures.
 //   You can specify the size of the ends using diameter or radius measured either inside or outside.  Alternatively
@@ -849,17 +1249,23 @@ function prismoid(
 //   .
 //   Anchors are based on the VNF of the prism.  Especially for tapered or shifted prisms, this may give unexpected anchor positions, such as top side anchors
 //   being located at the bottom of the shape, so confirm anchor positions before use.  
-//   Additional named face and edge anchors are located on the side faces and vertical edges of the prism.
+//   Additional named face and edge anchors are located on the side faces and edges of the prism.
 //   You can use `EDGE(i)`, `EDGE(TOP,i)` and `EDGE(BOT,i)` as a shorthand for accessing the named edge anchors, and `FACE(i)` for the face anchors.
 //   The "edge0" anchor identifies an edge located along the X+ axis, and then edges
 //   are labeled counting up in the clockwise direction.  Similarly "face0" is the face immediately clockwise from "edge0", and face
 //   labeling proceeds clockwise.  The top and bottom edge anchors label edges directly above and below the face with the same label.
-//   If you set `realign=true` then "face0" is oriented in the X+ direction.  
+//   If you set `realign=true` then "face0" has its normal pointing in the X+ direction.  
 //   .
 //   This module is similar to {{cyl()}}.  It differs in the following ways:  you can specify side length or inner radius/diameter, you can apply roundings with
 //   different `$fn` than the number of prism faces, you can apply texture to the flat faces without forcing a high facet count,
 //   anchors are located on the true object instead of the ideal cylinder and you can anchor to the edges and faces.  Chamfers and roundings
-//   for this module are **always** evaluated relative to the faces of the prism and never at corners as is done by default in {{cyl()}}.  
+//   for this module are **always** evaluated relative to the faces of the prism and never at corners as is done by default in {{cyl()}}.
+//   .
+//   Fully specifying the shape requires a height and the radius at each end.  You can replace one of those three parameters with
+//   an angle.  If you give the height, angle, and one radius then the other radius is calculated so that the internal angle at the base of
+//   the prism is the specified angle.  If you give the angle and the radius at each end then the height is calculated so that the internal
+//   angle at one of the ends is the angle you specified. Which end gets the specified angle depends on the relative sizes of the ends
+//   and whether the angle is smaller or larger than 90 degrees.  
 // Named Anchors:
 //   "edge0", "edge1", etc. = Center of each side edge, spin pointing up along the edge.  Can access with EDGE(i)
 //   "face0", "face1", etc. = Center of each side face, spin pointing up.  Can access with FACE(i)
@@ -868,9 +1274,10 @@ function prismoid(
 //   "top_corner0", "top_corner1", etc = Top corner, pointing in direction of associated edge anchor, spin up along associated edge
 //   "bot_corner0", "bot_corner1", etc = Bottom corner, pointing in direction of associated edge anchor, spin up along associated edge
 // Arguments:
+//   n = Number of sides of each polygonal end.
 //   l / h / length / height = Length of prism
 //   r = Outer radius of prism.  
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.  Default is `anchor=CENTER`.
 //   ---
 //   r1/or1 = Outer radius of the bottom of prism
 //   r2/or2 = Outer radius of the top end of prism
@@ -886,6 +1293,7 @@ function prismoid(
 //   side = Side length of prism faces
 //   side1 = Side length of prism faces at the bottom
 //   side2 = Side length of prism faces at the top
+//   ang = specify the prism angle instead of height or instead of the dimension at one of the two ends.  
 //   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.
 //   chamfer = The size of the chamfers on the ends of the prism.  (Also see: `from_end=`)  Default: none.
 //   chamfer1 = The size of the chamfer on the bottom end of the prism.  (Also see: `from_end1=`)  Default: none.
@@ -899,9 +1307,9 @@ function prismoid(
 //   rounding = The radius of the rounding on the ends of the prism.  Default: none.
 //   rounding1 = The radius of the rounding on the bottom end of the prism.
 //   rounding2 = The radius of the rounding on the top end of the prism.
-//   realign = If true, rotate the prism by half the angle of one face so that a face points in the X+ direction.  Default: false
+//   realign = If true, rotate the prism by half the angle of one face so that face0's normal points in the X+ direction.  Default: false
 //   teardrop = If given as a number, rounding around the bottom edge of the prism won't exceed this many degrees from vertical.  If true, the limit angle is 45 degrees.  Default: `false`
-//   clip_angle = If given as a number, rounding around the bottom edge of the prism won't exceed this many degrees from vertical, with the rounding stopping at the bottom of the prism.  Default: (no clipping)
+//   clip_angle = Clip the rounding arc at the bottom of the prism at this angle away from vertical, with a corner at the base of the cylinder and a smooth joint at the side.  An angle of 90 gives a complete circle and an angle of zero clips away the entire rounding.  Default: 90 (no clipping)
 //   texture = A texture name string, or a rectangular array of scalar height values (0.0 to 1.0), or a VNF tile that defines the texture to apply to vertical surfaces.  See {{texture()}} for what named textures are supported.
 //   tex_size = An optional 2D target size (2-vector or scalar) for the textures.  Actual texture sizes are scaled somewhat to fit evenly on the available surface. Default: `[5,5]`
 //   tex_reps = If given instead of tex_size, a scalar or 2-vector giving the number of texture tile repetitions in the horizontal and vertical directions.
@@ -923,6 +1331,14 @@ function prismoid(
 //   regular_prism(5,r=10,h=25,rounding=3,clip_angle=40,$fn=32);
 // Example:  By side length at bottom, inner radius at top, shallow chamfer
 //   regular_prism(7, side1=10, ir2=7, height=20,chamfer2=2,chamfang2=20);
+// Example:  By angle and base radius
+//   regular_prism(4, r1=10, height=7, ang=45);
+// Example:  By angle and top radius
+//   regular_prism(4, r2=10, height=7, ang=45);
+// Example:  By angle with height omitted; the specified 70 deg agle appears at the bottom in this case
+//   regular_prism(4, r1=10, r2=7, ang=70);
+// Example:  By angle with height omitted; we interchanged r1 and r2 and now the specified 70 deg angle is at the top
+//   regular_prism(4, r1=7, r2=10, ang=70);
 // Example: With shift
 //   regular_prism(4, d=12, h=10, shift=[12,7]);
 // Example: Attaching child to face
@@ -942,14 +1358,14 @@ function prismoid(
 //   regular_prism(5, side=25, h=50, texture="diamonds", tex_size=[5,5], style="concave");
 module regular_prism(n, 
     h, r, center,
-    l, length, height,
+    _named, l, length, height,
     r1,r2,ir,ir1,ir2,or,or1,or2,side,side1,side2, 
-    d, d1, d2,id,id1,id2,od,od1,od2,
+    d, d1, d2,id,id1,id2,od,od1,od2,ang,
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    realign=false, shift,
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps,
     tex_inset=false, tex_rot=0,
@@ -957,10 +1373,14 @@ module regular_prism(n,
     tex_taper, style,
     anchor, spin=0, orient=UP
 )
-{ 
-    vnf_anchors_ovr = regular_prism(n=n,h=h,r=r,center=center, l=l,length=length,height=height,
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    anchor = assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+             assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+             get_anchor(anchor,center,BOT,CENTER);
+    vnf_anchors_ovr = regular_prism(n=n,h=h,r=r,anchor="origin", l=l,length=length,height=height,
                                   r1=r1,r2=r2,ir=ir,ir1=ir1,ir2=ir2,or=or,or1=or1,or2=or2,side=side,side1=side1,side2=side2,
-                                  d=d,d1=d1,d2=d2,id=id,id1=id1,id2=id2,od=od,od1=od1,od2=od2,
+                                  d=d,d1=d1,d2=d2,id=id,id1=id1,id2=id2,od=od,od1=od1,od2=od2,ang=ang,
                                   chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
                                   chamfang=chamfang,chamfang1=chamfang1,chamfang2=chamfang2,
                                   rounding=rounding,rounding1=rounding1, rounding2=rounding2,
@@ -981,27 +1401,35 @@ module regular_prism(n,
 
 function regular_prism(n, 
     h, r, center,
-    l, length, height,
+    _named, l, length, height,
     r1,r2,ir,ir1,ir2,or,or1,or2,side,side1,side2, 
-    d, d1, d2,id,id1,id2,od,od1,od2,
+    d, d1, d2,id,id1,id2,od,od1,od2,ang,
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign=false, shift,
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps,
     tex_inset=false, tex_rot=0,
-    tex_depth, tex_samples, length, height, 
+    tex_depth, tex_samples,
     tex_taper, style,
     anchor, spin=0, orient=UP,_return_anchors=false
-) = 
+) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") : 
     assert(is_integer(n) && n>2, "\nn must be an integer 3 or greater.")
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center")
+    assert(num_defined([ang,shift])<2, "\nCannot give both shift and ang")
     let(
+        shift = default(shift,[0,0]),
         style = default(style,"min_edge"),
         tex_depth = default(tex_depth,1),
-        height = one_defined([l, h, length, height],"l,h,length,height"),
+        height = one_defined([l, h, length, height],"l,h,length,height",dflt=undef),
         sc = 1/cos(180/n),
+        rgen_def = num_defined([side,od,id,or,ir,r,d])==1,
+        r1def = num_defined([side1,od1,id1,or1,ir1,r1,d1])==1,
+        r2def = num_defined([side2,od2,id2,or2,ir2,r2,d2])==1,
         ir1 = u_mul(default(ir1,ir), sc),
         ir2 = u_mul(default(ir2,ir), sc),
         id1 = u_mul(default(id1,id), sc),
@@ -1019,10 +1447,28 @@ function regular_prism(n,
         r2 = get_radius(r1=ir2,r2=or2,r=default(r2,r),d=d2,d1=id2,d2=od2,dflt=side2),
         anchor = get_anchor(anchor,center,BOT,CENTER)
     )
+
+    assert(is_undef(ang) || (is_finite(ang) && ang>0 && ang<180), "\nang must be a number between 0 and 180")
+    assert(is_undef(ang) || num_true([is_def(height), r1def, r2def])<3, "\nCannot give ang with specification for r1, r2 and height")
     assert(num_defined([side,od,id,or,ir])<=1, "\nCan define only one of side, id, od, ir, and or.")
+    let(
+         hgiven = is_def(height),
+         height = !hgiven && is_def(ang) && r1def && r2def ?
+                       let(
+                         dr=r1-r2,
+                         height=abs(tan(ang)*dr)
+                       )
+                       height
+                : height
+    )
+    assert(is_finite(height), "\nl/h/length/height must be a finite number")
+    let(
+         r1 = !hgiven || is_undef(ang) || r1def || rgen_def ? r1 : u_add(r2,height/tan(ang)),
+         r2 = !hgiven || is_undef(ang) || r2def ? r2 : u_add(r1, - height/tan(ang))
+    )
     assert(is_finite(r1), "\nMust specify finite number for prism bottom radius / diameter / side length.")
     assert(is_finite(r2), "\nMust specify finite number for prism top radius / diameter / side length.")
-    assert(is_finite(height), "\nl/h/length/height must be a finite number.")
+    assert(is_undef(ang) || (r1>0 && r2>0), "\nSpecified angle produces a negative radius")
     assert(is_vector(shift,2), "\nshift must be a 2D vector.")
     let(
         vnf = any_defined([chamfer, chamfer1, chamfer2, rounding, rounding1, rounding2])
@@ -1114,9 +1560,14 @@ function regular_prism(n,
 // SynTags: Geom, VNF
 // Topics: Shapes (3D), Attachable, VNF Generators, Textures
 // See Also: cuboid(), prismoid(), texture(), cyl(), rotate_sweep(), linear_sweep(), plot3d()
-// Usage:
-//   textured_tile(texture, [size], [w1=], [w2=], [ang=], [shift=], [h=/height=/thickness=], [atype=], [diff=], [tex_extra=], [tex_skip=], ...) [ATTACHMENTS];
-//   vnf = textured_tile(texture, [size], [w1=], [w2=], [ang=], [shift=], [h=/height=/thickness=], [atype=], [tex_extra=], [tex_skip=], ...);
+// Usage: Rectangular base
+//   textured_tile(texture, size, tex_size=|tex_reps=, [tex_depth=], [atype=], [diff=], [tex_extra=], [tex_skip=], ...) [ATTACHMENTS];
+// Usage: Trapezoidal base
+//   textured_tile(texture, ysize=, w1=, w2=, [shift=], [h=|height=|thickness=], tex_size=|tex_reps=, [tex_depth=], [atype=], [diff=], ...) [ATTACHMENTS];
+//   textured_tile(texture, ysize=, w1=|w2=, ang=, [h=|height=|thickness=], tex_size=|tex_reps=, [tex_depth=], [atype=], [diff=], ...) [ATTACHMENTS];
+// Usage: As a Function
+//   vnf = textured_tile(texture, size, tex_size=|tex_reps=, [tex_depth=], [atype=], [tex_extra=], [tex_skip=], ...);
+//   vnf = textured_tile(texture, ysize=, w1=, w2=, [shift=], [h=|height=|thickness=], tex_size=|tex_reps=, [tex_depth=], [atype=], ...);
 // Description:
 //   Creates a cuboid or trapezoidal prism and places a texture on the top face.
 //   See [Texturing](skin.scad#section-texturing) for more details on how textures work.  
@@ -1129,7 +1580,7 @@ function regular_prism(n,
 //   `inset` or a texture that has negative values you must select a thickness strictly **larger** than the depth the texture extends below zero.
 //   .
 //   Textures are meant to be between 0 and 1 so that `tex_depth` and `tex_inset` behave as expected.  If you have a custom textures that
-//   has a different range you can still use it directly, but you may find it more convenient to rescale a height map texture using {{fit_to_range()}]
+//   has a different range you can still use it directly, but you may find it more convenient to rescale a height map texture using {{fit_to_range()}}
 //   or a VNF texture using {{fit_to_box()}}.  
 //   .
 //   You can also specify a trapzoidal prism using parameters equivalent to those accepted by {{trapezoid()}}, with one change:  
@@ -1170,10 +1621,10 @@ function regular_prism(n,
 //   ysize = The Y axis length of the trapezoidal prism
 //   w1 = The X axis width of the front end of the trapezoidal prism.
 //   w2 = The X axis width of the back end of the trapezoidal prism
-//   ang = Specify the front angle(s) of the trapezoidal prism.  Can give a scalar for an isosceles trapezoidal prism or a list of two angles, the left angle and right angle.  You must omit one of `h`, `w1`, or `w2` to allow the freedom to control the angles. 
+//   ang = Specify the front angle(s) of the trapezoidal prism.  Can give a scalar for an isosceles trapezoidal prism or a list of two angles, the left angle and right angle.  You must omit one of `ysize`, `w1`, or `w2` to allow the freedom to control the angles. 
 //   shift = Scalar value to shift the back of the trapezoidal prism along the X axis by.  Cannot be combined with ang.  Default: 0
 //   h / height / thickness = The thickness in the Z direction of the base that the texture sits on.  Default: 0.1 or for inset textures 0.1 more than the inset depth
-//   tex_size = An optional 2D target size (2-vector or scalar) for the textures.  Actual texture sizes are scaled somewhat to fit evenly on the available surface. Default: `[5,5]`
+//   tex_size = An optional 2D target size (2-vector or scalar) for the textures.  Actual texture sizes are scaled somewhat to fit evenly on the available surface. Supply either tex_size or tex_reps.
 //   tex_reps = If given instead of tex_size, a scalar or 2-vector giving the integer number of texture tile repetitions in the horizontal and vertical directions.
 //   tex_inset = If numeric, lowers the texture into the surface by the specified proportion, e.g. 0.5 would lower it half way into the surface.  If `true`, insets by exactly its full depth.  Default: `false`
 //   tex_rot = Rotate texture by specified angle, which must be a multiple of 90 degrees.  Default: 0
@@ -1182,7 +1633,8 @@ function regular_prism(n,
 //   tex_extra = number of extra lines of a hightfield texture to add at the end.  Can be a scalar or 2-vector to give x and y values.  Default: 0 if `tex_reps=[1,1]`, 1 otherwise
 //   tex_skip = number of lines of a heightfield texture to skip when starting.  Can be a scalar or two vector to give x and y values.  Default: 0
 //   style = {{vnf_vertex_array()}} style used to triangulate heightfield textures.  Default: "min_edge"
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM` if `astyle` is "tex", `CENTER` otherwise
+//   atype = Anchor type: "tex" anchors around the texture alone; "std" anchors around the base object, ignoring the texture. Default: "tex"
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM` if `atype` is "tex", `CENTER` otherwise
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example(3D,NoScales,VPT=[-0.257402,0.467403,-0.648606],VPR=[46.6,0,16.6],VPD=29.2405): Basic textured tile
@@ -1238,7 +1690,7 @@ function regular_prism(n,
 module textured_tile(
     texture,
     size,
-    ysize, height, w1, w2, ang, h, shift,
+    _named, ysize, height, w1, w2, ang, h, shift,
     tex_size,
     tex_reps,       
     tex_inset=false,
@@ -1249,12 +1701,13 @@ module textured_tile(
     tex_skip=0,
     style="min_edge",
     atype="tex",
-    anchor, spin=0, orient=UP
+    anchor, spin=0, orient=UP, thickness
 )
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     anchor = default(anchor, atype=="tex" ? BOTTOM : CENTER);
     vnf_data = textured_tile(size=size,
-                        ysize=ysize, height=height, w1=w1, w2=w2, ang=ang, h=h, shift=shift, 
+                        ysize=ysize, height=height, w1=w1, w2=w2, ang=ang, h=h, shift=shift, thickness=thickness, 
                         texture=texture, tex_size=tex_size, tex_reps=tex_reps,tex_extra=tex_extra, 
                         tex_inset=tex_inset, tex_rot=tex_rot, tex_depth=tex_depth,tex_skip=tex_skip,
                         style=style, atype="std",_return_anchor=true);
@@ -1290,7 +1743,7 @@ module textured_tile(
 function textured_tile(
     texture, 
     size,
-    ysize, height, w1, w2, ang, h, shift, thickness,
+    _named, ysize, height, w1, w2, ang, h, shift, thickness,
     tex_size,
     tex_reps,       
     tex_inset=false,
@@ -1303,6 +1756,7 @@ function textured_tile(
     anchor, spin=0, orient=UP,
     _return_anchor=false
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     assert(in_list(atype,["tex","std"]), "\natype must be \"tex\" or \"std\".")
     assert(is_undef(tex_reps) || is_int(tex_reps) || (all_integer(tex_reps) && len(tex_reps)==2), "\ntex_reps must be an integer or list of two integers.")
     assert(is_undef(tex_size) || is_vector(tex_size,2) || is_finite(tex_size))
@@ -1322,7 +1776,7 @@ function textured_tile(
                         assert(num_defined([ysize, w1, w2, ang]) == 3, "\nMust give exactly 3 of the arguments ysize, w1, w2, and angle.")
                         assert(is_undef(shift) || is_finite(shift))
                         assert(num_defined([shift,ang])<2, "\nCannot specify shift and ang together.")
-                        _trapezoid_dims(ysize,w1,w2,shift,ang),
+                        _trapezoid_dims(ysize,w1,w2,shift,force_list(ang,2)),
         ysize=h_w1_w2_shift[0],
         w1=h_w1_w2_shift[1],
         w2=h_w1_w2_shift[2],
@@ -1335,7 +1789,7 @@ function textured_tile(
         
         tex_reps = is_def(tex_reps) ? force_list(tex_reps,2)
                  : let(tex_size=force_list(tex_size,2))
-                   [round(size.x/tex_size.x), round(size.y/tex_size.y)],
+                   [max(1,round(size.x/tex_size.x)), max(1,round(size.y/tex_size.y))],
         extra = is_undef(tex_extra)? tex_reps == [1,1] ? [0,0] : [1,1]
                                    : force_list(tex_extra,2), 
         skip = force_list(tex_skip,2), 
@@ -1451,9 +1905,9 @@ function textured_tile(
 // Topics: Shapes (3D), Attachable, VNF Generators
 // See Also: tube()
 // Usage: Typical Rectangular Tubes
-//   rect_tube(h, size, isize, [center], [shift]);
-//   rect_tube(h, size, wall=, [center=]);
-//   rect_tube(h, isize=, wall=, [center=]);
+//   rect_tube(h, size, isize, [center|anchor=], [shift]);
+//   rect_tube(h, size, wall=, [center=|anchor=]);
+//   rect_tube(h, isize=, wall=, [center=|anchor=]);
 // Usage: Tapering Rectangular Tubes
 //   rect_tube(h, size1=, size2=, wall=, ...);
 //   rect_tube(h, isize1=, isize2=, wall=, ...);
@@ -1491,12 +1945,14 @@ function textured_tile(
 //   .
 //   Attachment to the rectangular tube places objects on the **outside** of the tube.
 //   If you need to anchor to the inside of a tube, use {{attach_part()}} with the part name "inside"
-//   to switch goeomtry to the inside.  
+//   to switch goeomtry to the inside.
+// Attachable Parts:
+//   "inside" = The inside of the tube
 // Arguments:
 //   h/l/height/length = The height or length of the rectangular tube.  Default: 1
 //   size = The outer [X,Y] size of the rectangular tube.
 //   isize = The inner [X,Y] size of the rectangular tube.
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=UP`.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.  Default is `anchor=CENTER`.
 //   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.
 //   ---
 //   wall = The thickness of the rectangular tube wall.
@@ -1598,7 +2054,7 @@ function _rect_tube_rounding(factor,ir,r,alternative,size,isize) =
     
 module rect_tube(
     h, size, isize, center, shift=[0,0],
-    wall, size1, size2, isize1, isize2,
+    _named, wall, size1, size2, isize1, isize2,
     rounding=0, rounding1, rounding2,
     irounding=undef, irounding1=undef, irounding2=undef,
     chamfer=0, chamfer1, chamfer2,
@@ -1606,8 +2062,11 @@ module rect_tube(
     anchor, spin=0, orient=UP,
     l, length, height
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 5 are accepted)");
     h = one_defined([h,l,length,height],"h,l,length,height");
     checks =
+        assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+        assert(num_defined([anchor,center])<2, "\nCannot give both center and anchor")
         assert(is_num(h), "\nl or h argument required.")
         assert(is_vector(shift,2));
     s1 = is_num(size1)? [size1, size1] :
@@ -1739,9 +2198,9 @@ function rect_tube(
 // Topics: Shapes (3D), Attachable, VNF Generators
 // See also: prismoid(), rounded_prism(), pie_slice()
 // Usage: As Module
-//   wedge(size, [center], ...) [ATTACHMENTS];
+//   wedge(size, [center|anchor=], ...) [ATTACHMENTS];
 // Usage: As Function
-//   vnf = wedge(size, [center], ...);
+//   vnf = wedge(size, [center|anchor=], ...);
 //
 // Description:
 //   When called as a module, creates a 3D triangular wedge with the hypotenuse in the X+Z+ quadrant.
@@ -1752,7 +2211,7 @@ function rect_tube(
 //
 // Arguments:
 //   size = [width, thickness, height].  Default: [1,1,1]
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=UP`.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=FRONT+LEFT+BOTTOM`.  Default: anchor = `FRONT+LEFT+BOTTOM`
 //   ---
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `FRONT+LEFT+BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
@@ -1776,17 +2235,21 @@ function rect_tube(
 //   wedge([40, 80, 30], center=true)
 //       show_anchors(std=false);
 // Example(3D): Rounding the top of the wedge using the "top_edge" anchor
+//   $fn=32;
 //   diff()
 //     wedge([10,15,7])
 //       attach("top_edge", FWD+LEFT, inside=true)
 //       rounding_edge_mask(r=2, l=$edge_length+1);
 
-module wedge(size=[1, 1, 1], center, anchor, spin=0, orient=UP)
+module wedge(size=[1, 1, 1], center, _named, anchor, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     size = force_list(size,3);
-    check=assert(is_vector(size,3) && all_positive(size), "\nsize must be a positive scalar or 3-vector.");
+    check=assert(is_vector(size,3) && all_positive(size), "\nsize must be a positive scalar or 3-vector.")
+          assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+          assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center");
     anchor = get_anchor(anchor, center, -[1,1,1], -[1,1,1]);
-    vnf = wedge(size, anchor="origin");
+    vnf = wedge(size=size, anchor="origin");
     spindir = unit([0,-size.y,size.z]);
     hypot_dir = unit([0,size.z,size.y],UP);
     left_dir = unit(hypot_dir+LEFT);
@@ -1813,7 +2276,8 @@ module wedge(size=[1, 1, 1], center, anchor, spin=0, orient=UP)
 }
 
 
-function wedge(size=[1,1,1], center, anchor, spin=0, orient=UP) =
+function wedge(size=[1,1,1], center, _named, anchor, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
     let(
         size = force_list(size,3),
         check=assert(is_vector(size,3) && all_positive(size), "\nsize must be a positive scalar or 3-vector."),
@@ -1833,12 +2297,15 @@ function wedge(size=[1,1,1], center, anchor, spin=0, orient=UP) =
         right_dir = unit(hypot_dir+RIGHT),
         hedge_spin=vector_angle(spindir,rot(from=UP,to=left_dir, p=BACK)),
         topedge_dir = [0, each unit(unit([size.z,size.y])+[-1,0])],
+        botedge_dir = [0, each unit(unit([size.z,size.y])+[0,-1])],
         anchors = [
             named_anchor("hypot", CTR, hypot_dir, 180),
             named_anchor("hypot_left", [-size.x/2,0,0], left_dir,-hedge_spin),
             named_anchor("hypot_right", [size.x/2,0,0], right_dir,hedge_spin),
             named_anchor("top_edge", [0,-size.y/2,size.z/2], topedge_dir, _compute_spin(topedge_dir,RIGHT),
-                         info=[["edge_angle",atan2(size.y,size.z)],["edge_length",size.x]])
+                         info=[["edge_angle",atan2(size.y,size.z)],["edge_length",size.x]]),
+            named_anchor("bot_edge", [0,size.y/2,-size.z/2], botedge_dir, _compute_spin(botedge_dir,RIGHT),
+                         info=[["edge_angle",atan2(size.z,size.y)],["edge_length",size.x]])
         ]
     )
     reorient(anchor,spin,orient, size=size, anchors=anchors, p=vnf);
@@ -1869,7 +2336,8 @@ function wedge(size=[1,1,1], center, anchor, spin=0, orient=UP) =
 // Example:
 //   octahedron([10,15,25]);
 
-module octahedron(size=1, anchor=CENTER, spin=0, orient=UP) {
+module octahedron(size=1, _named, anchor=CENTER, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     vnf = octahedron(size=size);
     attachable(anchor,spin,orient, vnf=vnf, extent=true) {
         vnf_polyhedron(vnf, convexity=2);
@@ -1878,7 +2346,8 @@ module octahedron(size=1, anchor=CENTER, spin=0, orient=UP) {
 }
 
 
-function octahedron(size=1, anchor=CENTER, spin=0, orient=UP) =
+function octahedron(size=1, _named, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     let(
         s = force_list(size,3)/2,
         dummy=assert(is_vector(s,3) && all_positive(s), "\nsize must be a positive scalar or 3-vector."),
@@ -1902,26 +2371,26 @@ function octahedron(size=1, anchor=CENTER, spin=0, orient=UP) =
 //   cylinder(h, r=/d=, [center=]);
 //   cylinder(h, r1/d1=, r2/d2=, [center=]);
 // Usage: With BOSL2 anchoring and attachment extensions
-//   cylinder(h, r=/d=, [center=], [anchor=], [spin=], [orient=]) [ATTACHMENTS];
-//   cylinder(h, r1/d1=, r2/d2=, [center=], [anchor=], [spin=], [orient=]) [ATTACHMENTS];
+//   cylinder(h, r=/d=, [center=|anchor=], [spin=], [orient=]) [ATTACHMENTS];
+//   cylinder(h, r1/d1=, r2/d2=, [center=|anchor=], [spin=], [orient=]) [ATTACHMENTS];
 // Usage: As Function (BOSL2 extension)
 //   vnf = cylinder(h, r=/d=, ...);
 //   vnf = cylinder(h, r1/d1=, r2/d2=, ...);
 // Description:
 //   Creates a 3D cylinder or conic object.
 //   This modules extends the built-in `cylinder()` module by adding support for attachment and by adding a function version.   
-//   When called as a function, returns a [VNF](vnf.scad) for a cylinder.  
+//   When called as a function, returns a [VNF](vnf.scad) for a cylinder.  The defaults 
 // Arguments:
-//   h = The height of the cylinder.
-//   r1 = The bottom radius of the cylinder.  (Before orientation.)
-//   r2 = The top radius of the cylinder.  (Before orientation.)
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=BOTTOM`.  Default: false
+//   h = The height of the cylinder. Default: 1
+//   r1 = The bottom radius of the cylinder. Default: 1
+//   r2 = The top radius of the cylinder.  Default: 1
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=BOTTOM`.  Default: false (`anchor=BOTTOM`)
 //   ---
-//   d1 = The bottom diameter of the cylinder.  (Before orientation.)
-//   d2 = The top diameter of the cylinder.  (Before orientation.)
+//   d1 = The bottom diameter of the cylinder. 
+//   d2 = The top diameter of the cylinder. 
 //   r = The radius of the cylinder.
 //   d = The diameter of the cylinder.
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Example: By Radius
@@ -1946,19 +2415,27 @@ function octahedron(size=1, anchor=CENTER, spin=0, orient=UP) =
 //       cylinder(h=30, d1=25, d2=10) show_anchors();
 //   }
 
-module cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP)
+module cylinder(h, r1, r2, center, _named, r, d, d1, d2, anchor, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    dummy = assert(num_defined([anchor,center])<2, "\nCannot give both center and anchor.");
     anchor = get_anchor(anchor, center, BOTTOM, BOTTOM);
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1);
     h = default(h,1);
+    dummy2 = assert(is_finite(h) && h>0, "\nh must be a positive number.")
+             assert(is_finite(r1) && r1>=0, "\nr1 must be a non-negative number.")
+             assert(is_finite(r2) && r2>=0, "\nr2 must be a non-negative number.");
     attachable(anchor,spin,orient, r1=r1, r2=r2, l=h) {
         _cylinder(h=h, r1=r1, r2=r2, center=true);
         children();
     }
 }
 
-function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
+function cylinder(h, r1, r2, center, _named, r, d, d1, d2, anchor, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([anchor,center])<2, "\nCannot give both center and anchor.")
     let(
         anchor = get_anchor(anchor, center, BOTTOM, BOTTOM),
         r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1),
@@ -1980,32 +2457,25 @@ function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
 
 
 // Function&Module: cyl()
-// Synopsis: Creates an attachable cylinder with roundovers and chamfering.
+// Synopsis: Creates an attachable cylinder with roundovers, chamfering or texturing.
 // SynTags: Geom, VNF
 // Topics: Cylinders, Textures, Rounding, Chamfers
 // See Also: regular_prism(), texture(), rotate_sweep(), cylinder()
 // Usage: Normal Cylinders
-//   cyl(l|h|length|height, r, [center], [circum=], [realign=]) [ATTACHMENTS];
+//   cyl(l|h|length|height, r, [r2], [center|anchor=], [circum=], [realign=]) [ATTACHMENTS];
 //   cyl(l|h|length|height, d=, ...) [ATTACHMENTS];
-//   cyl(l|h|length|height, r1=, r2=, ...) [ATTACHMENTS];
-//   cyl(l|h|length|height, d1=, d2=, ...) [ATTACHMENTS];
+//   cyl(l|h|length|height, r1=|d1=, r2=|d2=, ...) [ATTACHMENTS];
 //
 // Usage: Chamferred Cylinders
-//   cyl(l|h|length|height, r|d, chamfer=, [chamfang=], [from_end=], ...);
-//   cyl(l|h|length|height, r|d, chamfer1=, [chamfang1=], [from_end=], ...);
-//   cyl(l|h|length|height, r|d, chamfer2=, [chamfang2=], [from_end=], ...);
-//   cyl(l|h|length|height, r|d, chamfer1=, chamfer2=, [chamfang1=], [chamfang2=], [from_end=], ...);
+//   cyl(..., chamfer=, [chamfang=], [from_end=], ...);
+//   cyl(..., [chamfer1=], [chamfer2=], [chamfang1=], [chamfang2=], [from_end=], ...);
 //
 // Usage: Rounded End Cylinders
-//   cyl(l|h|length|height, r|d, rounding=, [teardrop=], [clip_angle=], ...);
-//   cyl(l|h|length|height, r|d, rounding1=, [teardrop=], [clip_angle=], ...);
-//   cyl(l|h|length|height, r|d, rounding2=, [teardrop=], [clip_angle=], ...);
-//   cyl(l|h|length|height, r|d, rounding1=, rounding2=, [teardrop=], [clip_angle=], ...);
+//   cyl(..., rounding=, [teardrop=], [clip_angle=], ...);
+//   cyl(..., [rounding1=], [rounding2=], [teardrop=], [clip_angle=], ...);
 //
 // Usage: Textured Cylinders
-//   cyl(l|h|length|height, r|d, texture=, [tex_size=]|[tex_reps=], [tex_depth=], [tex_rot=], [tex_samples=], [style=], [tex_taper=], [tex_inset=], ...);
-//   cyl(l|h|length|height, r1=, r2=, texture=, [tex_size=]|[tex_reps=], [tex_depth=], [tex_rot=], [tex_samples=], [style=], [tex_taper=], [tex_inset=], ...);
-//   cyl(l|h|length|height, d1=, d2=, texture=, [tex_size=]|[tex_reps=], [tex_depth=], [tex_rot=], [tex_samples=], [style=], [tex_taper=], [tex_inset=], ...);
+//   cyl(..., texture=, [tex_size=]|[tex_reps=], [tex_depth=], [tex_rot=], [tex_samples=], [style=], [tex_taper=], [tex_inset=], ...);
 //
 // Usage: Called as a function to get a VNF
 //   vnf = cyl(...);
@@ -2013,11 +2483,11 @@ function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
 // Description:
 //   Creates cylinders in various anchorings and orientations, with optional rounding, chamfers, or textures.
 //   You can use `h` and `l` interchangably, and all variants allow specifying size by either `r`|`d`,
-//   or `r1`|`d1` and `r2`|`d2`.  Note: the chamfers and rounding cannot be cumulatively longer than
+//   or `r1`|`d1` and `r2`|`d2`.  The chamfers and rounding cannot be cumulatively longer than
 //   the cylinder or cone's sloped side.  The more specific parameters like chamfer1 or rounding2 override the more
 //   general ones like chamfer or rounding, so if you specify `rounding=3, chamfer2=3` you get a chamfer at the top and
-//   rounding at the bottom.  You can specify extra height at either end for use with difference(); the extra height is ignored by
-//   anchoring.
+//   rounding at the bottom.  You can specify extra height at either end (e.g. with `extra=`) for use with difference(); the extra
+//   height is ignored by anchoring.
 //   .
 //   You can apply a texture to the cylinder using the usual texture parameters.   
 //   See [Texturing](skin.scad#section-texturing) for more details on how textures work.  
@@ -2025,10 +2495,20 @@ function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
 //   effect are ignored.  To create a textured prism with a specified number of flat facets use {{regular_prism()}}.  Anchors for cylinders
 //   appear on the ideal cylinder, not on actual discretized shape the module produces. For anchors on the shape surface, use {{regular_prism()}}.  
 //   .
-//   Note that when chamfering or rounding, the angle of chamfers is done at the face of the facets of the shape.
+//   When chamfering or rounding, the angle of chamfers is done at the face of the facets of the shape.
 //   If `circum=false` (the default) then the radius or chamfer length is measured at the corner of the shape.  If `circum=true`
 //   then the radius or chamfer length applies in the more usual way in the center of a facet.  For cylinders with a large `$fn`
-//   the difference between these two things is negligible, but it can be quite sigificant when `$fn` is small.  
+//   the difference between these two things is negligible, but it can be quite sigificant when `$fn` is small.
+//   This means that when `circum=false` the size of chamfers and roundings (and whether they fit) can depend on current `$fn`.
+//   .
+//   When the `realign` parameter is false the shape's has an edge aligned with the X+ axis. 
+//   If `realign` is true then a face is aligned with the X+ axis.  By default
+//   `realign` is false when `circum` is false and true if `circum` is true.  This means that when `$fn` is a multiple of four the approximate cylinder always
+//   has exactly correct dimensions on the X and Y axes regardless of the setting for circum, and it also means that cylinders match "octa"
+//   style spheroids on any of the coordinate planes. 
+//   .
+//   If you use the positional parameters, this module has an inconsistency with the native {{cylinder()}} module.  The `cylinder()` module
+//   has a default of `r2=1` so `cylinder(10,5)` produces a cone with radius 1 at the top, but `cyl()` defaults to a right angle cylinder in this case.  
 // Figure(2D,Big,NoAxes,VPR = [0, 0, 0], VPT = [0,0,0], VPD = 82): Chamfers on cones can be tricky.  This figure shows chamfers of the same size and same angle, A=30 degrees.  Note that the angle is measured on the inside, and produces a quite different looking chamfer at the top and bottom of the cone.  Straight black arrows mark the size of the chamfers, which may not even appear the same size visually.  When you do not give an angle, the triangle that is cut off will be isoceles, like the triangle at the top, with two equal angles.
 //  color("lightgray")
 //  projection()
@@ -2060,11 +2540,11 @@ function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
 //  }
 // Arguments:
 //   l / h / length / height = Length of cylinder along oriented axis.  Default: 1
-//   r = Radius of cylinder.  Default: 1
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
+//   r = Radius of cylinder, or radius of the negative end when r2 is given.  Default: 1
+//   r2 = Radius of the positive (X+, Y+, Z+) end of cylinder.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
 //   ---
 //   r1 = Radius of the negative (X-, Y-, Z-) end of cylinder.
-//   r2 = Radius of the positive (X+, Y+, Z+) end of cylinder.
 //   d = Diameter of cylinder.
 //   d1 = Diameter of the negative (X-, Y-, Z-) end of cylinder.
 //   d2 = Diameter of the positive (X+, Y+, Z+) end of cylinder.
@@ -2084,10 +2564,10 @@ function cylinder(h, r1, r2, center, r, d, d1, d2, anchor, spin=0, orient=UP) =
 //   rounding2 = The radius of the rounding on the top end of the cylinder.
 //   extra = Add extra height at both ends that is invisible to anchoring for use with differencing.  Default: 0
 //   extra1 = Add extra height to the bottom end
-//   extra2 = Add extra height to the top end.  
-//   realign = If true, rotate the cylinder by half the angle of one face.
+//   extra2 = Add extra height to the top end.
+//   realign = If false a vertical edge is aligned to the X+ axis.  If true a vertical face is aligned to the X+ axis.  Default: false if `circum=false` and true if `circum=true`
 //   teardrop = If given as a number, rounding around the bottom edge of the cylinder won't exceed this many degrees from horizontal.  If true, the limit angle is 45 degrees.  Default: `false`
-//   clip_angle = If given as a number, rounding around the bottom edge of the cylinder won't exceed this many degrees from horizontal, with the rounding stopping at the bottom of the cylinder.  Default: (no clipping)
+//   clip_angle = Clip the rounding arc at the bottom of the cylinder at this angle away from vertical, with a corner at the base of the cylinder and a smooth joint at the side.  An angle of 90 gives a complete circle and an angle of zero clips away the entire rounding.  Default: 90 (no clipping)
 //   texture = A texture name string, or a rectangular array of scalar height values (0.0 to 1.0), or a VNF tile that defines the texture to apply to vertical surfaces.  See {{texture()}} for what named textures are supported.
 //   tex_size = An optional 2D target size (2-vector or scalar) for the textures.  Actual texture sizes are scaled somewhat to fit evenly on the available surface. Default: `[5,5]`
 //   tex_reps = If given instead of tex_size, a scalar or 2-vector giving the integer number of texture tile repetitions in the horizontal and vertical directions.
@@ -2222,7 +2702,7 @@ function _cyl_path(
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
     from_end, from_end1, from_end2,
-    teardrop=false, clip_angle, n, noscale=false
+    teardrop=false, clip_angle=90, n, noscale=false
 ) =
     let(
         scale= is_def(n) ? cos(180/n) : 1, 
@@ -2245,11 +2725,13 @@ function _cyl_path(
             assert(num_defined([chamfer1,rounding1])<2, "\nCannot define both chamfer1 and rounding1.")
             assert(num_defined([chamfer2,rounding2])<2, "\nCannot define both chamfer2 and rounding2.")
             assert(num_defined([chamfer,rounding])<2, "\nCannot define both chamfer and rounding.")
+            assert(is_finite(clip_angle) && clip_angle>=-vang && clip_angle<=90,
+                   str("\nclip_angle must less than 90 and more than the base angle from vertical (",-vang,")"))
             undef,
         unscale = noscale ? scale : 1, 
         chamf1r = !_chamf1? 0
                 : !_fromend1? unscale * _chamf1
-                : unscale * law_of_sines(a=_chamf1, A=chang1, B=180-chang1-(90-sign(_chamf2)*vang)),
+                : unscale * law_of_sines(a=_chamf1, A=chang1, B=180-chang1-(90-sign(_chamf1)*vang)),
         chamf2r = !_chamf2? 0
                 : !_fromend2? unscale * _chamf2
                 : unscale * law_of_sines(a=_chamf2, A=chang2, B=180-chang2-(90+sign(_chamf2)*vang)),
@@ -2259,69 +2741,61 @@ function _cyl_path(
         chamf2l = !_chamf2? 0
                 : _fromend2? abs(_chamf2)
                 : abs(law_of_sines(a=_chamf2, A=180-chang2-(90+sign(_chamf2)*vang), B=chang2)),
-        facelen = adj_ang_to_hyp(l, abs(vang)),
-
-        roundlen1 = round1 >= 0 ? round1/tan(45-vang/2)
-                                : round1/tan(45+vang/2),
-        roundlen2 = round2 >=0 ? round2/tan(45+vang/2)
-                               : round2/tan(45-vang/2),
-        dy1 = abs(_chamf1 ? chamf1l : round1 ? roundlen1 : 0), 
-        dy2 = abs(_chamf2 ? chamf2l : round2 ? roundlen2 : 0),
-
         td_ang = teardrop == true? 45
                : teardrop == false? 90
                : assert(is_finite(teardrop))
                  assert(teardrop>=0 && teardrop<=90)
                  teardrop,
-        clip_ang = clip_angle == undef? 90
-                 : assert(is_finite(clip_angle))
-                   assert(clip_angle>=0 && clip_angle<=90)
-                   clip_angle
+        roundlen1 = round1 >= 0 ? round1/tan(45-vang/2)
+                                : round1/tan(45+vang/2),
+        roundlen2 = round2 >=0 ? round2/tan(45+vang/2)
+                               : round2/tan(45-vang/2),
+        dy1 = abs(_chamf1 ? chamf1l : round1 ? roundlen1*sin(clip_angle) : 0), 
+        dy2 = abs(_chamf2 ? chamf2l : round2 ? roundlen2 : 0)
     ) 
     assert(is_finite(round1), "\nrounding1 must be a number if given.")
     assert(is_finite(round2), "\nrounding2 must be a number if given.")
     assert(chamf1r/scale <= r1, "\nchamfer1 is larger than the r1 radius of the cylinder.")
     assert(chamf2r/scale <= r2, "\nchamfer2 is larger than the r2 radius of the cylinder.")
-    assert(roundlen1*unscale/scale <= r1, "\nSize of rounding1 is larger than the r1 radius of the cylinder.")
-    assert(roundlen2*unscale/scale <= r2, "\nSize of rounding2 is larger than the r2 radius of the cylinder.")
-    assert(dy1+dy2 <= facelen, "\nChamfers/roundings don't fit on the cylinder/cone. They exceed the length of the cylinder/cone face.")
-    assert(td_ang==90 || clip_ang==90, "\nteardrop= and clip_angle= are mutually exclusive options.")
-    [
-       if (!approx(chamf1r,0))
-           each [
-               [r1-chamf1r/scale, -l/2], // + [-chamf1r/scale,0],//polar_to_xy(chamf1r,180)),
-               [r1, -l/2] + xscale(1/scale,polar_to_xy(chamf1l,90+vang)),
-           ]
-       else if (!approx(round1,0) && td_ang < 90)
-           each xscale(1/scale,_teardrop_corner(r=round1*unscale, corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]], ang=td_ang))
-       else if (!approx(round1,0) && clip_ang < 90)
-           each xscale(1/scale,_clipped_corner(r=round1*unscale, corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]], ang=clip_ang))
-       else if (!approx(round1,0) && td_ang >= 90)
-           each xscale(1/scale,arc(r=abs(round1*unscale), corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]]))
-       else [r1,-l/2],
-
-       if (is_finite(chamf2r) && !approx(chamf2r,0))
-           each [
-               [r2, l/2] + xscale(1/scale,polar_to_xy(chamf2l,270+vang)),
-               [r2-chamf2r/scale, l/2]
-           ]
-       else if (is_finite(round2) && !approx(round2,0))
-           each xscale(1/scale,arc(r=abs(round2*unscale), corner=[[r1*scale,-l/2],[r2*scale,l/2],[r2*scale-2*roundlen2,l/2]]))
-       else [r2,l/2],
-    ];
-
+    assert(td_ang==90 || clip_angle==90, "\nteardrop= and clip_angle= are mutually exclusive options.")
+    let(
+        bottom = !approx(chamf1r,0) ?
+                     [
+                      [r1-chamf1r/scale, -l/2], // + [-chamf1r/scale,0],//polar_to_xy(chamf1r,180)),
+                      [r1, -l/2] + xscale(1/scale,polar_to_xy(chamf1l,90+vang)),
+                     ]
+               : !approx(round1,0) && td_ang < 90 ?
+                     xscale(1/scale,_teardrop_corner(r=round1*unscale, corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]], ang=td_ang))
+               : !approx(round1,0) && clip_angle < 90 ?
+                     xscale(1/scale,_clipped_corner(r=round1*unscale, corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]], ang=clip_angle))
+               : !approx(round1,0) && clip_angle > -vang ? 
+                     xscale(1/scale,arc(r=abs(round1*unscale), corner=[[r1*scale-2*roundlen1,-l/2],[r1*scale,-l/2],[r2*scale,l/2]]))
+               : [[r1,-l/2]],
+        top = !approx(chamf2r,0) ?
+                     [
+                      [r2, l/2] + xscale(1/scale,polar_to_xy(chamf2l,270+vang)),
+                      [r2-chamf2r/scale, l/2]
+                     ]
+            : !approx(round2,0) ?
+                     xscale(1/scale,arc(r=abs(round2*unscale), corner=[[r1*scale,-l/2],[r2*scale,l/2],[r2*scale-2*roundlen2,l/2]]))
+            : [[r2,l/2]]
+    )
+    assert(bottom[0].x>=0, str("\nHorizontal size of rounding1 is larger (by ",-bottom[0].x,") than the r1 radius of the cylinder."))
+    assert(last(bottom).y<=top[0].y, str("Chamfers/roundings don't fit on the cylinder. Together they exceed the cylinder height by ",last(bottom).y-top[0].y))
+    assert(last(top).x>=0, str("\nSize of rounding2 is larger (by ",-last(top).x,") than the r2 radius of the cylinder."))
+    deduplicate(concat(bottom,top));
 
 
 function cyl(
-    h, r, center,
-    l, r1, r2,
+    h, r, r2, center,
+    _named, l, r1, 
     d, d1, d2,
     length, height,
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -2330,10 +2804,25 @@ function cyl(
     extra, extra1, extra2, 
     anchor, spin=0, orient=UP
 ) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+    let(
+        simple = !any_defined([chamfer,chamfer1,chamfer2,rounding,rounding1,rounding2,texture,extra,extra1,extra2]),
+        legacy = is_bool(r2) && is_undef(center),
+        edummy = !legacy?0:
+          echo("You gave a boolean value for r2.  Assuming you gave this value as the 3rd positional parameter.")
+          echo("cyl() has changed and has parameters (height, r, r2, center) for improved consistency with")
+          echo("cylinder().  Support for the legacy calling style cyl(height, r, center) will be eliminated")
+          echo("and this will become an error."),
+        center = legacy ? r2 : center
+    )
+    assert(is_bool(circum))
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([center,anchor])<2, "\nCannot give both center and anchor")
     assert(num_defined([style,tex_style])<2, "\nIn cyl() the 'tex_style' parameter has been replaced by 'style'. You cannot give both.")
     assert(num_defined([tex_reps,tex_counts])<2, "\nIn cyl() the 'tex_counts' parameter has been replaced by 'tex_reps'. You cannot give both.")    
     assert(num_defined([tex_scale,tex_depth])<2, "\nIn cyl() the 'tex_scale' parameter has been replaced by 'tex_depth'. You cannot give both.")
     let(
+        realign = default(realign,circum),
         style = is_def(tex_style)? echo("In cyl() the 'tex_style' parameter is deprecated and has been replaced by 'style'")tex_style
               : default(style,"min_edge"),
         tex_reps = is_def(tex_counts)? echo("In cyl() the 'tex_counts' parameter is deprecated and has been replaced by 'tex_reps'")tex_counts
@@ -2342,7 +2831,7 @@ function cyl(
                   : default(tex_depth,1),
         l = one_defined([l, h, length, height],"l,h,length,height",dflt=1),
         _r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1),
-        _r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1),
+        _r2 = get_radius(r1=legacy ? undef : r2, r=r, d1=d2, d=d, dflt=1),
         sides = segs(max(_r1,_r2)),
         sc = circum? 1/cos(180/sides) : 1,
         r1 = _r1 * sc,
@@ -2351,14 +2840,15 @@ function cyl(
         extra1 = first_defined([extra1,extra,0]),
         extra2 = first_defined([extra2,extra,0])
     )
+    assert(is_bool(realign))
     assert(all_nonnegative([extra1,extra2]), "\nextra/extra1/extra2 must be positive.")
     assert(is_finite(l), "\nl/h/length/height must be a finite number.")
     assert(is_finite(r1) && r1>=0, "\nr/r1/d/d1 must be a non-negative number.")
     assert(is_finite(r2) && r2>=0, "\nr2 or d2 must be a non-negative number.")
     assert(is_vector(shift,2), "\nshift must be a 2D vector.")
     let(
-        vnf = !any_defined([chamfer, chamfer1, chamfer2, rounding, rounding1, rounding2, texture, extra1, extra2])
-          ? cylinder(h=l+extra1+extra2, r1=r1, r2=r2, center=true, $fn=sides)
+        vnf = simple && r1>0 && r2>0 && l>0
+          ? cylinder(h=l, r1=r1, r2=r2, center=true, $fn=sides)
           : let(
                  cpath = _cyl_path(r1, r2, l, 
                                    chamfer, chamfer1, chamfer2,
@@ -2417,28 +2907,29 @@ function _clipped_corner(r, corner, ang=45) =
             assert(is_finite(ang)),
         vec1 = unit(corner[0] - corner[1]),
         vec2 = unit(corner[2] - corner[1]),
-        off = r * (1-cos(ang)) * rot(90, p=vec1),
+        off = r * (1-cos(90-ang)) * rot(90, p=vec1),
         line1 = [corner[0], corner[1]] + [off, off],
         line2 = [corner[1], corner[2]],
         corn_pt = line_intersection(line1,line2),
         cp = circle_2tangents(abs(r), [line1[0],corn_pt,line2[1]])[0],
-        vec3 = rot(sign(r)*(90+ang), p=vec1),
+        vec3 = rot(sign(r)*(180-ang), p=vec1),
         vec4 = rot(-sign(r)*90, p=vec2),
         dang = vector_angle(vec3,vec4),
         path = arc(r=abs(r), cp=cp, start=v_theta(vec3), angle=sign(r)*dang)
     ) path;
 
 
+
 module cyl(
-    h, r, center,
-    l, r1, r2,
+    h, r, r2, center,
+    _named, l, r1, 
     d, d1, d2,
     length, height,
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -2447,7 +2938,20 @@ module cyl(
     extra, extra1, extra2, 
     anchor, spin=0, orient=UP
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    legacy = is_bool(r2) && is_undef(center);
+    edummy = !legacy?0:
+      echo("You gave a boolean value for r2.  Assuming you gave this value as the 3rd positional parameter.")
+      echo("cyl() has changed and has parameters (height, r, r2, center) for improved consistency with")
+      echo("cylinder().  Support for the legacy calling style cyl(height, r, center) will be eliminated")
+      echo("and this will become an error.");
+    center = legacy ? r2 : center;
+    realign = assert(is_bool(circum))
+              default(realign,circum);
     dummy=
+      assert(is_bool(realign))
+      assert(num_defined([anchor,center])<2, "\nCannot give both `anchor` and `center` to cyl()")
+      assert(is_undef(center) || is_bool(center), "\ncenter must be boolean")
       assert(num_defined([style,tex_style])<2, "\nIn cyl() the 'tex_style' parameters has been replaced by 'style'. You cannot give both.")
       assert(num_defined([tex_reps,tex_counts])<2, "\nIn cyl() the 'tex_counts' parameters has been replaced by 'tex_reps'. You cannot give both.")
       assert(num_defined([tex_scale,tex_depth])<2, "\nIn cyl() the 'tex_scale' parameter has been replaced by 'tex_depth'. You cannot give both.");
@@ -2459,7 +2963,7 @@ module cyl(
               : default(tex_depth,1);
     l = one_defined([l, h, length, height],"l,h,length,height",dflt=1);
     _r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1);
-    _r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1);
+    _r2 = get_radius(r1=legacy ? undef : r2, r=r, d1=d2, d=d, dflt=1);
     sides = segs(max(_r1,_r2));
     sc = circum? 1/cos(180/sides) : 1;
     r1 = _r1 * sc;
@@ -2467,13 +2971,14 @@ module cyl(
     anchor = get_anchor(anchor,center,BOT,CENTER);
     skmat = down(l/2) * skew(sxz=shift.x/l, syz=shift.y/l) * up(l/2);
     attachable(anchor,spin,orient, r1=r1, r2=r2, l=l, shift=shift) {
-        multmatrix(skmat)
-        zrot(realign? 180/sides : 0) {
+        multmatrix(skmat) {
             if (!any_defined([chamfer, chamfer1, chamfer2, rounding, rounding1, rounding2, texture, extra1, extra2, extra])) {
-                cylinder(h=l, r1=r1, r2=r2, center=true, $fn=sides);
+                zrot(realign? 180/sides : 0) {
+                    cylinder(h=l, r1=r1, r2=r2, center=true, $fn=sides);
+                }
             } else {
                 vnf = cyl(
-                    l=l, r1=_r1, r2=_r2, center=true,  circum=circum,
+                    l=l, r1=_r1, r2=_r2, center=true,  circum=circum, realign=realign,
                     chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
                     chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
                     rounding=rounding, rounding1=rounding1, rounding2=rounding2,
@@ -2512,7 +3017,7 @@ module cyl(
 //   For example, top and right anchors on xcyl() are on the top curved surface and the right (positive x) end,
 //   respectively, whereas with cyl() these anchors are associated with the top end and right side.
 //   .
-//   See [cyl()] for more detailed usage and arguments.
+//   See {{cyl()}} for more detailed usage and arguments.  The `realign` parameter is referenced to the Z- axis.  
 // Example: By radius. The cone shows anchor arrows for `TOP` and `RIGHT`.
 //   ydistribute(50) {
 //       xcyl(l=35, r=10);
@@ -2535,8 +3040,8 @@ function xcyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -2544,14 +3049,15 @@ function xcyl(
     tex_taper, style, tex_style,
     extra, extra1, extra2, 
     anchor, spin=0
-) = let(
+) =
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+    let(
+    anchor = get_anchor(anchor,center,-RIGHT,CENTER),
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1),
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1),
     l = one_defined([l,h,length,height],"l,h,length,height",1),
-    vnf=cyl(h=h, r=r, center=center,
-        l=l, r1=r1, r2=r2,
-        d=d, d1=d1, d2=d2,
-        length=length, height=height,
+    vnf=cyl(l=l,r1=r1,r2=r2, 
         chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
         chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
         rounding=rounding, rounding1=rounding1, rounding2=rounding2,
@@ -2563,8 +3069,8 @@ function xcyl(
         tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
         tex_taper=tex_taper, style=style, tex_style=tex_style,
         extra=extra, extra1=extra1, extra2=extra2, 
-        anchor=CENTER, spin=0, orient=RIGHT)
-    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, axis=RIGHT);
+        anchor="origin", spin=0, orient=RIGHT)
+    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, shift=shift, axis=RIGHT);
 
 module xcyl(
     h, r, center,
@@ -2574,22 +3080,24 @@ module xcyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
     tex_scale, tex_depth, tex_samples,
     tex_taper, style, tex_style,
     extra, extra1, extra2, 
-    anchor=CENTER, spin=0
+    anchor, spin=0
 ) {
+    anchor = assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+             assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+             get_anchor(anchor,center,-RIGHT,CENTER);
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1);
     l = one_defined([l,h,length,height],"l,h,length,height",1);
-    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l, axis=RIGHT) {
+    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l, shift=shift, axis=RIGHT) {
         cyl(
-            center=center,
             l=l, r1=r1, r2=r2,
             chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
             chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
@@ -2602,7 +3110,7 @@ module xcyl(
             tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
             tex_taper=tex_taper, style=style, tex_style=tex_style,
             extra=extra, extra1=extra1, extra2=extra2, 
-            anchor=CENTER, spin=0, orient=RIGHT
+            anchor="origin", spin=0, orient=RIGHT
         );
         children();
     }
@@ -2614,6 +3122,9 @@ module xcyl(
 // SynTags: Geom, VNF
 // Topics: Cylinders, Textures, Rounding, Chamfers
 // See Also: texture(), rotate_sweep(), cyl()
+// Usage: Typical
+//   ycyl(l|h|length|height, r|d=, [anchor=], ...) [ATTACHMENTS];
+//   ycyl(l|h|length|height, r1=|d1=, r2=|d2=, [anchor=], ...) [ATTACHMENTS];
 // Description:
 //   Creates an attachable cylinder with roundovers, chamfering, and optional texture, oriented along the Y axis.
 //   .
@@ -2623,7 +3134,7 @@ module xcyl(
 //   For example, top and right anchors on ycyl() are on the top and right of the curved cylinder surface,
 //   respectively, whereas with cyl() these anchors are associated with the top end and right side.
 //   .
-//   See [cyl()] for more detailed usage and arguments.
+//   See {{cyl()}} for more detailed usage and arguments.  
 // Example: By radius. The cone shows anchor arrows for `TOP` and `RIGHT`.
 //   xdistribute(50) {
 //       ycyl(l=35, r=10);
@@ -2646,23 +3157,25 @@ function ycyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
-    tex_scale, tex_depth, tex_samples, length, height, 
+    tex_scale, tex_depth, tex_samples, 
     tex_taper, style, tex_style,
     extra, extra1, extra2, 
     anchor, spin=0
-) = let(
+) =
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+    let(
+    anchor = get_anchor(anchor,center,-BACK,CENTER),
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1),
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1),
     l = one_defined([l,h,length,height],"l,h,length,height",1),
-    vnf=cyl(h=h, r=r, center=center,
-        l=l, r1=r1, r2=r2,
-        d=d, d1=d1, d2=d2,
-        length=length, height=height,
+    vnf=cyl(l=l, 
+        r1=r1,r2=r2,
         chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
         chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
         rounding=rounding, rounding1=rounding1, rounding2=rounding2,
@@ -2674,8 +3187,8 @@ function ycyl(
         tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
         tex_taper=tex_taper, style=style, tex_style=tex_style,
         extra=extra, extra1=extra1, extra2=extra2, 
-        anchor=CENTER, spin=0, orient=BACK)
-    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, axis=BACK);
+        anchor="origin", spin=0, orient=BACK)
+    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, shift=shift, axis=BACK);
 
 
 
@@ -2687,8 +3200,8 @@ module ycyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -2697,12 +3210,14 @@ module ycyl(
     extra, extra1, extra2, 
     anchor, spin=0
 ) {
+    anchor = assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+             assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+             get_anchor(anchor,center,-BACK,CENTER);
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1);
     l = one_defined([l,h,length,height],"l,h,length,height",1);
-    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l, axis=BACK) {
+    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l, shift=shift, axis=BACK) {
         cyl(
-            center=center,
             l=l, r1=r1, r2=r2,
             chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
             chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
@@ -2715,7 +3230,7 @@ module ycyl(
             tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
             tex_taper=tex_taper, style=style, tex_style=tex_style,
             extra=extra, extra1=extra1, extra2=extra2, 
-            anchor=CENTER, spin=0, orient=BACK
+            anchor="origin", spin=0, orient=BACK
         );
         children();
     }
@@ -2727,6 +3242,9 @@ module ycyl(
 // SynTags: Geom, VNF
 // Topics: Cylinders, Textures, Rounding, Chamfers
 // See Also: texture(), rotate_sweep(), cyl()
+// Usage: Typical
+//   zcyl(l|h|length|height, r|d=, [anchor=], ...) [ATTACHMENTS];
+//   zcyl(l|h|length|height, r1=|d1=, r2=|d2=, [anchor=], ...) [ATTACHMENTS];
 // Description:
 //   Pass-through to [cyl()]. Creates an attachable cylinder with roundovers, chamfering, and optional texture, oriented along the Z axis.
 //   .
@@ -2755,23 +3273,25 @@ function zcyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
-    tex_scale, tex_depth, tex_samples, length, height, 
+    tex_scale, tex_depth, tex_samples, 
     tex_taper, style, tex_style,
     extra, extra1, extra2, 
     anchor, spin=0
-) = let(
+) =
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+    let(
+    anchor = get_anchor(anchor,center,-UP,CENTER),
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1),
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1),
     l = one_defined([l,h,length,height],"l,h,length,height",1),
-    vnf=cyl(h=h, r=r, center=center,
+    vnf=cyl(
         l=l, r1=r1, r2=r2,
-        d=d, d1=d1, d2=d2,
-        length=length, height=height,
         chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
         chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
         rounding=rounding, rounding1=rounding1, rounding2=rounding2,
@@ -2783,8 +3303,8 @@ function zcyl(
         tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
         tex_taper=tex_taper, style=style, tex_style=tex_style,
         extra=extra, extra1=extra1, extra2=extra2, 
-        anchor=CENTER, spin=0, orient=UP)
-    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, axis=UP);
+        anchor="origin", spin=0, orient=UP)
+    ) reorient(anchor, spin, UP, p=vnf, r1=r1, r2=r2, l=l, shift=shift, axis=UP);
 
 
 module zcyl(
@@ -2794,8 +3314,8 @@ module zcyl(
     chamfer, chamfer1, chamfer2,
     chamfang, chamfang1, chamfang2,
     rounding, rounding1, rounding2,
-    circum=false, realign=false, shift=[0,0],
-    teardrop=false, clip_angle,
+    circum=false, realign, shift=[0,0],
+    teardrop=false, clip_angle=90,
     from_end, from_end1, from_end2,
     texture, tex_size=[5,5], tex_reps, tex_counts,
     tex_inset=false, tex_rot=0,
@@ -2804,12 +3324,14 @@ module zcyl(
     extra, extra1, extra2, 
     anchor, spin=0
 ) {
+    anchor = assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+             assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
+             get_anchor(anchor,center,-UP,CENTER);
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=1);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=1);
     l = one_defined([l,h,length,height],"l,h,length,height",1);
-    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l) {
+    attachable(anchor,spin,orient=UP, r1=r1, r2=r2, l=l, shift=shift) {
         cyl(
-            center=center,
             l=l, r1=r1, r2=r2,
             chamfer=chamfer, chamfer1=chamfer1, chamfer2=chamfer2,
             chamfang=chamfang, chamfang1=chamfang1, chamfang2=chamfang2,
@@ -2822,11 +3344,341 @@ module zcyl(
             tex_scale=tex_scale, tex_depth=tex_depth, tex_samples=tex_samples,
             tex_taper=tex_taper, style=style, tex_style=tex_style,
             extra=extra, extra1=extra1, extra2=extra2, 
-            anchor=CENTER, spin=0, orient=UP
+            anchor="origin", spin=0, orient=UP
         );
         children();
     }
 }
+
+
+
+// Module: hemicyl()
+// Synopsis: Creates a half cylinder, with optional rounding or chamfers on the flat face.
+// Topics: Shapes (3D), Cylinders, Attachable, Rounding, Chamfers
+// See Also: cyl(), semicircle(), arc(), teardrop()
+// Usage: Half cylinder
+//   hemicyl(h|l|height|length, r, [anchor=], [spin=], [orient=]) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, d=, ...) [ATTACHMENTS];
+// Usage: Other circular segments
+//   hemicyl(h|l|height|length, r|d=, thickness=, ...) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, r|d=, width=, [long=], ...) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, r|d=, angle=, ...) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, angle=, width=, ...) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, angle=, thickness=, ...) [ATTACHMENTS];
+//   hemicyl(h|l|height|length, width=, thickness=, ...) [ATTACHMENTS];
+// Usage: Rounded, chamfered or flared edges
+//   hemicyl(..., [rounding=], [chamfer=], [end_rounding=], [end_chamfer=], [k=], [extra=]) [ATTACHMENTS];
+// Description:
+//   Creates a half-cylinder or an extrusion of a circular segment.
+//   The flat face is on the LEFT, and the curved surface extends toward RIGHT.
+//   Giving a radius or diameter specifies a half cylinder.  To get other fractions of the cylinder specify exactly
+//   two of `r`/`d`, `angle`, `width`, and `thickness`.  The angle is the span of the circular arc.  The width is the width
+//   of the flat face, and thickness is the distance from the flat face to the opposite side of the shape.
+//   Combining radius and width gives two possible truncated cylinders, one smaller than 180 degrees and one larger.
+//   The default is the smaller segment; `long=true` chooses the larger.  At width equal to the diameter both
+//   choices give a half cylinder.  For a full cylinder use {{cyl()}}.
+//   Height is required and is the first positional argument; radius is the second.  Name the remaining arguments.
+//   .
+//   You can independently chamfer and round each of the four edges of the flat face.  The edges where the curved surface
+//   meets the flat face can be treated using `rounding=` or `chamfer=`, set to a scalar to treat both equally
+//   or a list `[front,back]`.  Negative roundings and chamfers extend outward as usual.  Use `end_rounding=` and
+//   `end_chamfer=` on the edges where two flat faces meet; a vector is interpreted as `[bottom,top]`.
+//   You may mix signs, chamfers and roundings, but cannot give a nonzero chamfer and rounding for the same edge.
+//   These parameters do not treat the curved rims at the cylinder ends.
+//   .
+//   Rounding and chamfer sizes are joint lengths: the path length across the two surfaces where the rounding/chamfer is placed.
+//   Edge treatments on the vertical edges cannot have a joint length larger than the width of the flat face.
+//   Edge treatments on the flat ends cannot be larger than the thickness.  The only other requirement is that they
+//   joints can't interfere with each other.  When you use very large joint sizes this may produce odd effects; for example,
+//   it means you can , so a huge joint on one side is only possible if the other side can be You can 
+//   you can clip off almost the entire semicircle using a chamfer, leaving only a thin sliver.  Some exterior (negative) chamfer configurations
+//   lead to chamfers that cross the circle.  When this happens you need to reduce the chamfer size. 
+//   .
+//   The roundings connecting to the circular surface are continuous curvature fourth degree beziers,
+//   but unlike the continuous curvature roundings elsewhere in the library,
+//   these roundings mate with a circle at onc end, which means they have nonzero curvature at that end of the joint.
+//   This requires a different bezier definition, which means that the `k` parameter behaves somewhat differently, but
+//   it is still between 0 and 1 and still controls the shape in the same general manner, with small `k` values giving pointier roundings
+//   that hug the base curve, and large `k` giving blunter roundings.  The default is `k=0.75`.  
+//   .
+//   Bezier sampling uses the segment count for a quarter circle whose radius equals the joint length
+//   with a minimum of four segments.  Thus `$fn`, `$fa` and `$fs` control the count, not the actual angles or
+//   lengths of the Bezier segments. 
+//   .
+//   The `extra` parameter extends the remaining flat face toward LEFT by the specified distance, without moving
+//   any anchors.  It is useful when subtracting or unioning the shape to avoid coincident faces.
+//   .
+//   Anchors describe the nominal shape without roundings, chamfers or extra, so an anchor need not lie on the
+//   modified surface.  CENTER is midway between the flat face and the bulge at the right, at mid-height.
+//   The named anchor "center" is instead on the axis of the cylinder that generates the shape.
+//   .
+//   Anchor directions whose XY components lie within the span of the arc attach to the curved surface as for a
+//   cylinder.  Directions outside the span snap to the nearest of LEFT, LEFT+FWD, LEFT+BACK, FWD and BACK that is
+//   also outside the span.  Ties snap toward LEFT, the middle of the flat face.  Use "front_edge" and "back_edge"
+//   to reach the original flat-face edges at any angle.  The `_top` and `_bot` named variants change the position,
+//   not the sideways direction.  Spin and orient rotate about the selected anchor.
+// Arguments:
+//   h / l / height / length = Height of the half-cylinder
+//   r = Radius of the half-cylinder
+//   ---
+//   d = Diameter of the half-cylinder
+//   thickness = Distance along X from the flat face to the farthest point of the arc. 
+//   width = width of the flat face (in the Y direction)
+//   angle = Span of the circular arc, in degrees, strictly between 0 and 360.  Default: 180 when only `r` or `d` specifies the cross-section.
+//   long = With `r`/`d` and `width`, select the larger segment when true.  Otherwise has no effect.  Default: false
+//   rounding = Rounding joint length for the vertical edges: a number or `[front,back]`.  Default: 0
+//   chamfer = Chamfer joint length  for the vertical edges: a number or `[front,back]`.  Default: 0
+//   end_rounding = Rounding joint length at the top and bottom of the flat face: a number or `[bottom,top]`.  Default: 0
+//   end_chamfer = Chamfer joint length at the top and bottom of the flat face: a number or `[bottom,top]`.  Default: 0
+//   extra = Nonnegative extension of the flat face toward LEFT; ignored by anchoring.  Default: 0
+//   k = Bluntness of all Bezier roundings, from 0 (pointiest) to 1 (bluntest).  Default: 0.75
+//   anchor = Translate so anchor point is at origin (0,0,0). See [anchor](attachments.scad#subsection-anchor). Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor. See [anchor](attachments.scad#subsection-spin). Default: `0`
+//   orient = Vector to rotate top toward, after spin. See [orient](attachments.scad#subsection-orient). Default: `UP`
+// Named Anchors:
+//   "center" = Cylinder axis at mid-height.  Points UP.
+//   "center_top" = Cylinder axis at the nominal top.  Points UP.
+//   "center_bot" = Cylinder axis at the nominal bottom.  Points UP, not DOWN.
+//   "front_edge" = Middle of the nominal front long edge.  Points along the flat/curved-face bisector, with spin up along the edge.
+//   "front_edge_top" = Top of the nominal front long edge.  Same direction and spin as "front_edge".
+//   "front_edge_bot" = Bottom of the nominal front long edge.  Same direction and spin as "front_edge".
+//   "back_edge" = Middle of the nominal back long edge.  Points along the flat/curved-face bisector, with spin up along the edge.
+//   "back_edge_top" = Top of the nominal back long edge.  Same direction and spin as "back_edge".
+//   "back_edge_bot" = Bottom of the nominal back long edge.  Same direction and spin as "back_edge".
+// Example(3D): A half cylinder: height first, then radius.
+//   hemicyl(20, 10);
+// Example(3D): Named height aliases and diameter.  These specify the same half cylinder.
+//   xdistribute(25) {
+//       hemicyl(l=20, d=20);
+//       hemicyl(height=20, r=10);
+//       hemicyl(length=20, d=20);
+//   }
+// Example(3D): A thin segment, a half cylinder, and a larger segment, specified by thickness.
+//   xdistribute(25) {
+//       hemicyl(16, 10, thickness=4);
+//       hemicyl(16, 10, thickness=10);
+//       hemicyl(16, 10, thickness=16);
+//   }
+// Example(3D): Specifying the arc angle: 90, 180 and 270 degrees.
+//   xdistribute(25) {
+//       hemicyl(16, 10, angle=90);
+//       hemicyl(16, 10, angle=180);
+//       hemicyl(16, 10, angle=270);
+//   }
+// Example(3D): The two segments with radius 10 and chord width 16.  `long=true` selects the larger one.
+//   xdistribute(30) {
+//       hemicyl(16, 10, width=16);
+//       hemicyl(16, d=20, width=16, long=true);
+//   }
+// Example(3D): Inferring the radius.  All three combinations give radius 10 and arc angle 120 degrees.
+//   xdistribute(25) {
+//       hemicyl(16, angle=120, width=10*sqrt(3));
+//       hemicyl(16, angle=120, thickness=5);
+//       hemicyl(16, width=10*sqrt(3), thickness=5);
+//   }
+// Example(3D,VPR=[65,0,315]): Positive rounding on all four flat-face edges.  The curved end rims remain sharp.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=3, end_rounding=2);
+// Example(3D,VPR=[65,0,315]): Different rounding sizes on the same shape: front 1, back 5, bottom 3, top 1.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=[1,5], end_rounding=[3,1]);
+// Example(3D,VPR=[65,0,315]): Unequal chamfers on all four edges.
+//   hemicyl(24, 12, chamfer=[2,4], end_chamfer=[1,3]);
+// Example(3D,VPR=[65,0,315]): Mixing rounding and chamfer: round front/top, chamfer back/bottom.  Zeros select which parameter controls each edge.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=[4,0], chamfer=[0,2],
+//                   end_rounding=[0,3], end_chamfer=[1,0]);
+// Example(3D,VPR=[65,0,315]): Round only the back long edge; the other three flat-face edges are unchanged.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=[0,4]);
+// Example(3D,VPR=[65,0,45]): Negative rounding adds flares.  Long-edge and end flares meet in miter creases.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=-3, end_rounding=-3);
+// Example(3D,VPR=[65,0,45]): Unequal negative treatments: a rounded flare on front/top and a flared chamfer on back/bottom.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=[-2,0], chamfer=[0,-4],
+//                   end_rounding=[0,-3], end_chamfer=[-1,0]);
+// Example(3D,VPR=[65,0,45]): Mixed signs are also supported: front/top flare outward, while back/bottom round inward.
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(24, 12, rounding=[-3,2], end_rounding=[1,-2]);
+// Example(3D,VPR=[65,0,315]): A top rounding uses the entire height.
+//   $fa = 3;$fs = 0.2;  
+//   hemicyl(8, 12, end_rounding=[0,8]);
+// Example(3D,VPR=[65,0,315]): Bottom and top roundings meet, using the entire height.
+//   $fa = 3;$fs = 0.2;  
+//   hemicyl(20, 12, end_rounding=[8,12]);
+// Example(3D): Combined roundings that use more that half the space
+//   $fa = 3;$fs = 0.2;
+//   hemicyl(8, 12, rounding=[0,17], end_rounding=[0,8]);
+// Example(3D,VPR=[65,0,315]): Small `k` gives a sharper roundover and large `k` a blunter one for the same size
+//   $fa = 1;$fs = 0.5;
+//   ks = [0.25,0.95];
+//   for (i=[0:1])
+//       right(30*(i-1/2))
+//           hemicyl(24, 12, rounding=5, end_rounding=3, k=ks[i]);
+// Example(3D): Extra material extends LEFT without moving the nominal flat-face anchor. 
+//   hemicyl(24, 12, rounding=-3, extra=3, anchor=LEFT);
+// Example(3D): Subtracting a through groove.  Negative rounding eases the mouth; `extra` avoids a coincident face at the block's top.
+//   diff()
+//       cuboid([40,40,20])
+//           attach(TOP, LEFT, inside=true)
+//               tag("remove") hemicyl(42, 10, rounding=-3, extra=1);
+// Example(3D): A blind recess with flares on all four sides of its mouth.  The miter creases at the corners are intentional.
+//   $fs=0.5;$fa=1;
+//   diff()
+//       cuboid([30,30,20])
+//           attach(TOP, LEFT, inside=true)
+//               hemicyl(20, 8, rounding=-2, end_rounding=-2, extra=1);
+module hemicyl(h, r,
+               _named, thickness, width, angle, long=false,
+               rounding=0, chamfer=0, end_rounding=0, end_chamfer=0,
+               extra=0, k=0.75, convexity=10, d, l, length, height,
+               anchor=CENTER, spin=0, orient=UP)
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
+    // Share the raw profile and resolved dimensions, then anchor in 3D once.
+    section = _semicircle_section(r=r, d=d, thickness=thickness, width=width,
+                                 angle=angle, long=long, rounding=rounding,
+                                 chamfer=chamfer, extra=extra, k=k);
+    dims = section[1];
+    circle_radius = dims[0];
+    arc_angle = dims[1];
+    flat_x = dims[2];
+    half_chord = dims[3];
+    total_thickness = dims[4];
+    center_x = dims[5];
+    side_profile = section[0];
+
+    length_value = one_defined([h,l,height,length], "h,l,height,length");
+    rr = _semicircle_pair(end_rounding,"end_rounding [bottom,top]");
+    cc = _semicircle_pair(end_chamfer,"end_chamfer [bottom,top]");
+    bottom_size = rr[0]!=0 ? rr[0] : cc[0];
+    top_size = rr[1]!=0 ? rr[1] : cc[1];
+    bottom_is_chamfer = rr[0]==0 && cc[0]!=0;
+    top_is_chamfer = rr[1]==0 && cc[1]!=0;
+    end_check =
+        assert(is_finite(length_value) && length_value>0, "\nLength must be a positive finite number")
+        assert(rr[0]==0 || cc[0]==0, "\nThe bottom end has both rounding and chamfer: give only one")
+        assert(rr[1]==0 || cc[1]==0, "\nThe top end has both rounding and chamfer: give only one")
+        assert(bottom_size<=total_thickness+1e-12*circle_radius, "\nThe bottom end joint exceeds the thickness")
+        assert(top_size<=total_thickness+1e-12*circle_radius, "\nThe top end joint exceeds the thickness")
+        assert(max(0,bottom_size)+max(0,top_size)<=length_value+1e-12*length_value,
+               "\nThe positive bottom and top treatments are too large for the length")
+        assert(is_finite(convexity) && convexity>=1, "\nconvexity must be at least 1");
+    // ---------- Anchors
+    // Directions outside the arc snap to the nearest of these anchor angles (as absolute values):
+    // FWD/BACK, LEFT+FWD/LEFT+BACK, LEFT.  Only the ones outside the arc are used.
+    snap_angles = [for (candidate = [90,135,180]) if (candidate > arc_angle/2 + EPSILON) candidate];
+    corner_bisector = 90 + arc_angle/4;    // direction angle for the back corner, and the front corner is its negative
+    override = function(anch)
+        let(
+            z_sign = sign(anch.z),
+            z_offset = anch.z*length_value/2
+        )
+        norm([anch.x,anch.y]) < EPSILON ?
+            let(dir = z_sign==0 ? UP : [0,0,z_sign])
+            [[center_x,0,z_offset], dir, _compute_spin(dir,BACK)]
+      : let(direction_angle = atan2(anch.y,anch.x))
+        abs(direction_angle) <= arc_angle/2 + EPSILON ? undef
+      : let(
+            side = direction_angle<0 ? -1 : 1,
+            distances = [for (snap = snap_angles) abs(abs(direction_angle)-snap)],
+            nearest = min(distances),
+            snapped = last([for (i = idx(snap_angles)) if (approx(distances[i],nearest)) snap_angles[i]]),
+            on_flat = snapped==180,
+            horizontal_dir = on_flat ? [-1,0]
+                           : snapped==90 ? [0,side]
+                           : [cos(side*corner_bisector), sin(side*corner_bisector)],
+            dir = unit([horizontal_dir.x, horizontal_dir.y, z_sign]),
+            pos = [flat_x, on_flat ? 0 : side*half_chord, z_offset],
+            spin_dir = on_flat && z_sign!=0 ? (z_sign>0 ? BACK : FWD) : UP
+        )
+        [pos, dir, _compute_spin(dir, spin_dir, BACK)];
+
+    front_edge_dir = [cos(corner_bisector), -sin(corner_bisector), 0];
+    back_edge_dir = [cos(corner_bisector), sin(corner_bisector), 0];
+    front_edge_spin = _compute_spin(front_edge_dir, UP);
+    back_edge_spin = _compute_spin(back_edge_dir, UP);
+    named = [
+        named_anchor("center", [0,0,0], UP),
+        named_anchor("center_top", [0,0,length_value/2], UP),
+        named_anchor("center_bot", [0,0,-length_value/2], UP),
+        named_anchor("front_edge", [flat_x,-half_chord,0], front_edge_dir, front_edge_spin),
+        named_anchor("front_edge_top", [flat_x,-half_chord,length_value/2], front_edge_dir, front_edge_spin),
+        named_anchor("front_edge_bot", [flat_x,-half_chord,-length_value/2], front_edge_dir, front_edge_spin),
+        named_anchor("back_edge", [flat_x,half_chord,0], back_edge_dir, back_edge_spin),
+        named_anchor("back_edge_top", [flat_x,half_chord,length_value/2], back_edge_dir, back_edge_spin),
+        named_anchor("back_edge_bot", [flat_x,half_chord,-length_value/2], back_edge_dir, back_edge_spin)
+    ];
+
+    // ---------- Geometry
+    has_end_treatment = bottom_size!=0 || top_size!=0;
+    // Flares at the ends extend beyond the nominal length
+    bottom_extension = max(0,-bottom_size);
+    top_extension = max(0,-top_size);
+    end_x_max = max(max([for (p=side_profile) p.x]), flat_x+max(abs(bottom_size),abs(top_size))) + circle_radius;
+    end_y_extent = max([for (p=side_profile) abs(p.y)]) + circle_radius;
+
+    attachable(anchor,spin,orient, r=circle_radius, l=length_value, anchors=named, override=override)
+    {
+        if (!has_end_treatment)
+            linear_extrude(height=length_value, center=true, convexity=convexity) polygon(side_profile, convexity=convexity);
+        else
+            // The side sweep is extended to cover any flares at the ends, and is trimmed and given the
+            // end roundings by intersecting it with a sweep of the end profile along Y.
+            intersection(){
+                up((top_extension-bottom_extension)/2)
+                    linear_extrude(height=length_value+bottom_extension+top_extension, center=true, convexity=convexity)
+                        polygon(side_profile, convexity=convexity);
+                xrot(90)
+                    linear_extrude(height=2*end_y_extent, center=true, convexity=convexity)
+                        polygon(convexity=convexity, points=_hemicyl_end_profile(flat_x, end_x_max, length_value,
+                                                     [bottom_size,bottom_is_chamfer],
+                                                     [top_size,top_is_chamfer], extra, k));
+            }
+        children();
+    }
+}
+
+
+/// Function: _hemicyl_end_corner()
+/// Description:
+///   Curve replacing the sharp corner of the flat face at one end of the extrusion, in the XZ plane (as x,y).
+///   Returns a curve from the point on the flat plane to the point on the end face, or the corner alone if the size is zero.
+function _hemicyl_end_corner(flat_x, edge_z, size, use_chamfer, smoothness) =
+    let(
+        z_sign = sign(edge_z),
+        corner = [flat_x, edge_z],
+        flat_point = [flat_x, edge_z - z_sign*size],
+        end_point = [flat_x + abs(size), edge_z]
+    )
+    size==0 ? [corner]
+  : use_chamfer ? [flat_point, end_point]
+  : bezier_curve(
+        [flat_point,
+         lerp(corner,flat_point,smoothness),
+         corner,
+         lerp(corner,end_point,smoothness),
+         end_point],
+        splinesteps=max(4,ceil(segs(abs(size))/4)));
+
+
+/// Function: _hemicyl_end_profile()
+/// Description:
+///   Polygon in the XZ plane (as x,y) that is extruded along Y and intersected with the side sweep to make the end roundings.
+///   The `bottom` and `top` arguments are lists `[size, use_chamfer]`.
+function _hemicyl_end_profile(flat_x, x_max, length, bottom, top, extra, smoothness) =
+    let(
+        bottom_curve = _hemicyl_end_corner(flat_x, -length/2, bottom[0], bottom[1], smoothness),
+        top_curve = _hemicyl_end_corner(flat_x, length/2, top[0], top[1], smoothness),
+        eps=1e-12*max(length,abs(x_max-flat_x)),
+        has_flat=top_curve[0].y-bottom_curve[0].y>eps,
+        bottom_extra = extra>0 && has_flat ? [[flat_x-extra, bottom_curve[0].y]] : [],
+        top_extra = extra>0 && has_flat ? [[flat_x-extra, top_curve[0].y]] : []
+    )
+    _semicircle_clean_path(concat(bottom_extra,bottom_curve,[[x_max,-length/2],[x_max,length/2]],reverse(top_curve),top_extra),eps);
+
+
 
 
 // Module: tube()
@@ -2836,36 +3688,73 @@ module zcyl(
 // See Also: rect_tube()
 // Description:
 //   Makes a hollow tube that can be cylindrical or conical by specifying inner and outer dimensions or by giving one dimension and
-//   wall thickness.
+//   wall thickness.  You can control the facet count of the inner tube explicitly using `ifn`, for example to create a square hole
+//   in a circular tube that respects `$fs` and `$fa`.  
 //   .
-//   Chamfering and rounding lengths are measured based on the corners of the object except for the inner diameter when `circum=true`, in
-//   which case chamfers and roundings are measured from the facets.  This matters only when `$fn` is small.  
+//   When you give `wall`, it is the minimum distance between the inner and outer polygon surfaces.  The calculation takes
+//   into account the facet counts of both polygons and their relative alignment.  Thus `wall` is not precisely the difference
+//   between the inner and outer radii.  If you explicitly set `$fn` so that the inner and outer polygons have parallel edges
+//   then `wall` is the distance between those parallel edges (which is only the difference of the radii if they are circumscribing.
+//   (Versions prior to 2.0.752 had a bug where `wall` was interpreted as a change in radius, which for small facet
+//   count gives an undersized wall.  If you need the old behavior, specify `ir` and `or` instead of using `wall`.)  
 //   .
-//   Attachment to the tube places objects on the **outside** of the tube.
-//   If you need to anchor to the inside of a tube, use {{attach_part()}} with the part name "inside"
-//   to switch goeomtry to the inside.  
+//   The `circum` parameter specifies that a radius/diamter be treated as circumscribing, so for example a circumscribing inner
+//   diameter guarantees that the hole is big enough to admit a cylinder of the specified diameter.  The options for `circum` are
+//     * `false`: Dimensions treated as usual, which makes the faceted cylinder inside the ideal cylinder
+//     * `"inner"`: The inner polygon circumscribes the idealized cylinder of the given radius/diameter 
+//     * `"outer"`: The outer polygon circumscribes the idealized cylinder of the given radius/diameter 
+//     * `"both"`: Both polygons circumscribe their idealized circle.
+//     * `true`: Equivalent to `"inner"`.
+//   .
+//   The `circum` applies only to dimensions you specify explicitly, not to dimensions derived from `wall`.  It is an error
+//   to specify `circum` for a dimension derived from `wall`, e.g. to give `ir` and `wall` with `circum="outer"`.
+//   For very small facet counts, specifying a circumscribing cylinder can enlarge the shape a lot.  This means that
+//   an apparently reasonable shape like `tube(ir=10, or=14, $fn=4, circum="inner")` is illegal because the effective inner radius 
+//   is 14.14, which is larger than 14.  
+//   .
+//   The `ifn` parameter specifies the number of facets on the inner polygon.  If `ifn` is not given, the inner and outer facet
+//   counts are determined independently using `$fn`, `$fs` and `$fa` so they can be different.  
+//   .
+//   Attachment to the tube places objects on the outside of the tube.  Attachment geometry is based on the idealized circular
+//   dimensions, not on the polygon's vertices or facets.
+//   If you need to anchor to the inside of a tube, use {{attach_part()}} with the part name "inside" to switch to the inside.
+//   .
+//   When `realign` is false the inner and outer cylinders each have an edge aligned with the X+ axis.
+//   If `realign` is true then the inner and outer cylinders each have a face aligned with the X+ axis.  The inner and outer
+//   cylinders are always aligned the same way.
+//   By default `realign` is false when `circum` is false and true otherwise, i.e. if either the inner or outer cylinder is
+//   circumscribing.  For a single cylinder, if `$fn` is a multiple of four
+//   the approximate cylinder always has exactly correct dimensions on the X and Y axes if realign is true when that cylinder is circumscribing
+//   and false otherwise.  This means that the tube will match dimensions on the X and Y axies by default if `circum=false` or if `circum="both"`.
+//   If `circum="inside"` or `circum=true` then the innter cylinder will match dimensions and if `circum="outer"` then the outer cylinder with
+//   match dimensions.  Similarly cylinders that match dimensions will match "octa" style spheroids.  
+//
 // Usage: Basic cylindrical tube, specifying inner and outer radius or diameter
-//   tube(h|l, or, ir, [center], [realign=], [anchor=], [spin=],[orient=]) [ATTACHMENTS];
+//   tube(h|l, or, ir, [center|anchor=], [realign=], [spin=],[orient=]) [ATTACHMENTS];
 //   tube(h|l, od=, id=, ...)  [ATTACHMENTS];
 // Usage: Specify wall thickness
-//   tube(h|l, or|od=|ir=|id=, wall=, ...) [ATTACHMENTS];
+//   tube(h|l, or|od=|ir|id=, wall=, ...) [ATTACHMENTS];
 // Usage: Conical tubes
 //   tube(h|l, ir1=|id1=, ir2=|id2=, or1=|od1=, or2=|od2=, ...) [ATTACHMENTS];
 //   tube(h|l, or1=|od1=, or2=|od2=, wall=, ...) [ATTACHMENTS];
 // Usage: Rounded and chamfered tubes
 //   tube(..., [rounding=], [irounding=], [orounding=], [rounding1=], [rounding2=], [irounding1=], [irounding2=], [orounding1=], [orounding2=], [teardrop=], [clip_angle=]);
 //   tube(..., [chamfer=], [ichamfer=], [ochamfer=], [chamfer1=], [chamfer2=], [ichamfer1=], [ichamfer2=], [ochamfer1=], [ochamfer2=]);
+//
+// Attachable Parts:
+//   "inside" = The inside of the tube
+//
 // Arguments:
 //   h / l / height / length = height of tube. Default: 1
-//   or = Outer radius of tube. Default: 1
-//   ir = Inner radius of tube.
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
+//   or = Outer radius.
+//   ir = Inner radius.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`. Default: `anchor=CENTER`
 //   ---
-//   od = Outer diameter of tube.
-//   id = Inner diameter of tube.
-//   wall = horizontal thickness of tube wall. Default 1
-//   or1 = Outer radius of bottom of tube.  Default: value of r)
-//   or2 = Outer radius of top of tube.  Default: value of r)
+//   od = Outer diameter.
+//   id = Inner diameter.
+//   wall = Wall thickness. Default: 1
+//   or1 = Outer radius of bottom of tube.
+//   or2 = Outer radius of top of tube.
 //   od1 = Outer diameter of bottom of tube.
 //   od2 = Outer diameter of top of tube.
 //   ir1 = Inner radius of bottom of tube.
@@ -2873,33 +3762,33 @@ module zcyl(
 //   id1 = Inner diameter of bottom of tube.
 //   id2 = Inner diameter of top of tube.
 //   ifn = Set the number of facets on the inside of the tube.
-//   circum = If true, the tube hole circumscribes the circle of the given size.  Otherwise inscribes.  Default: `false`
-//   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.
-//   rounding = The radius of the rounding on the ends of the tube.  Default: none.
+//   circum = `false`, `true`, `"inner"`, `"outer"`, or `"both"`.  Default: false
+//   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.  Default: [0,0]
+//   rounding = The radius of the rounding on the ends of the tube. Default: none.
 //   rounding1 = The radius of the rounding on the bottom end of the tube.
 //   rounding2 = The radius of the rounding on the top end of the tube.
-//   irounding = The radius of the rounding on the inside of the ends of the tube.  
+//   irounding = The radius of the rounding on the inside of the ends of the tube.
 //   irounding1 = The radius of the rounding on the bottom inside end of the tube.
 //   irounding2 = The radius of the rounding on the top inside end of the tube.
 //   orounding = The radius of the rounding on the outside of the ends of the tube.
 //   orounding1 = The radius of the rounding on the bottom outside end of the tube.
 //   orounding2 = The radius of the rounding on the top outside end of the tube.
-//   rounding_fn = Set `$fn` for roundings.  
-//   chamfer = The size of the chamfer on the ends of the tube.  Default: none.
+//   rounding_fn = Set `$fn` for roundings.
+//   chamfer = The size of the chamfer on the ends of the tube. Default: none.
 //   chamfer1 = The size of the chamfer on the bottom end of the tube.
 //   chamfer2 = The size of the chamfer on the top end of the tube.
-//   ichamfer = The size of the chamfer on the inside of the ends of the tube.  
+//   ichamfer = The size of the chamfer on the inside of the ends of the tube.
 //   ichamfer1 = The size of the chamfer on the bottom inside end of the tube.
 //   ichamfer2 = The size of the chamfer on the top inside end of the tube.
-//   ochamfer = The size of the chamfer on the outside of the ends of the tube. 
+//   ochamfer = The size of the chamfer on the outside of the ends of the tube.
 //   ochamfer1 = The size of the chamfer on the bottom outside end of the tube.
 //   ochamfer2 = The size of the chamfer on the top outside end of the tube.
-//   teardrop = If given as a number, rounding around the bottom edges won't exceed this many degrees from the endcap, altering to a chamfer at that angle.  If true, the limit angle is 45 degrees.  Default: `false`
-//   clip_angle = If given as a number, rounding around the bottom edges won't exceed this many degrees from the endcap, with the rounding stopping at the bottom of the shape.  Default: (no clipping)
-//   realign = If true, rotate the inner and outer parts tube by half the angle of one face so that a face is aligned at the X+ axis.  Default: False
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
-//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
-//   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
+//   teardrop = If given as a number, rounding around the bottom edges won't exceed this many degrees from the endcap, altering to a chamfer at that angle. If true, the limit angle is 45 degrees. Default: false
+//   clip_angle = If given as a number, rounding around the bottom edges won't exceed this many degrees from the endcap, with the rounding stopping at the bottom of the shape. Default: (no clipping)
+//   realign = If false a vertical edge is aligned to the X+ axis. If true a vertical face is aligned to the X+ axis. Default: false when circum=false, true otherwise.
+//   anchor = Translate so anchor point is at origin (0,0,0). See [anchor](attachments.scad#subsection-anchor). Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor. See [anchor](attachments.scad#subsection-spin). Default: `0`
+//   orient = Vector to rotate top toward, after spin. See [orient](attachments.scad#subsection-orient). Default: `UP`
 //
 // Example: These all Produce the Same Tube
 //   tube(h=30, or=40, wall=5);
@@ -2933,79 +3822,165 @@ module zcyl(
 //     tube(ir=10,or=20,or2=5,ir2=2, h=30,
 //         rounding1=5, rounding2=1.5, clip_angle=40);
 // Example: Mixing chamfers and roundings
-//   back_half()
-//     tube(ir=10,or=20,h=30, ochamfer1=-5,irounding1=-3, orounding2=6, ichamfer2=2);
-// Example: Tube with a square hole circumscribing its diameter
+//   tube(ir=10,or=20,h=30, ochamfer1=-5,irounding1=-3, orounding2=6, ichamfer2=2);
+// Example(NoAxes): Tube with a square hole circumscribing its diameter; the blue cylinder fits in the hole
 //   tube(od=22, id=9, h=10, $fn=48, ifn=4, circum=true);
-//   half_of(v=[-1,1]) color("lightblue") cyl(d=9, h=12, $fn=32);
-// Example: Round ended hexagonal tube using `rounding_fn` to get sufficient facets on the roundings
+//   color("lightblue") cyl(d=9, h=10, $fn=32);
+// Example(NoAxes): Same as above but `wall` sets the minimum thickness of the tube wall, and we set realign to false so the corner aligns with the X axis
+//   tube(wall=1, id=9, h=10, $fn=48, ifn=4, circum="inner", realign=false);
+//   color("lightblue") cyl(d=9, h=10, $fn=32);
+// Example(NoAxes): Round ended hexagonal tube using `rounding_fn` to get sufficient facets on the roundings
 //   tube(or=10, ir=7, h=10, $fn=6, rounding_fn=64, rounding=1.3, teardrop=true);
-// Example: This example shows a regular attachment to the outside of the tube in light blue and then using {{attach_part()}} to attach the pink cube to the inside of the tube.  
+// Example: This example shows a regular attachment to the outside of the tube in light blue and then using {{attach_part()}} to attach the pink cube to the inside of the tube.
 //   tube(ir1=10,ir2=20,h=20, wall=3){
 //     color("lightblue")attach(RIGHT,BOT) cuboid(4);
 //     color("pink")
 //        attach_part("inside")
 //        attach(BACK,BOT) cuboid(4);
-//   }  
+//   }
+
+function _tube_poly_deltas(n, m, realign=false) =
+    let(
+        g = gcd(n, m),
+        l = lcm(n, m),
+        d1 = (m/g % 2 == 0) ? 0 : 180/l,
+        d2 = (n/g % 2 == 0) ? 0 : 180/l
+    )
+    [d1, d2];
+
+function _tube_outer_radius(n, m, r_in, wall, realign=false) =
+    let(
+        d = _tube_poly_deltas(n, m, realign),
+        d1 = d[0],
+        d2 = d[1]
+    )
+    max(
+        (wall + r_in*cos(d1)) / cos(180/m),
+        (wall + r_in*cos(180/n)) / cos(d2)
+    );
+
+function _tube_inner_radius(n, m, r_out, wall, realign=false) =
+    let(
+        d = _tube_poly_deltas(n, m, realign),
+        d1 = d[0],
+        d2 = d[1]
+    )
+    min(
+        (r_out*cos(180/m) - wall) / cos(d1),
+        (r_out*cos(d2) - wall) / cos(180/n)
+    );
 
 function tube(
     h, or, ir, center,
     od, id, wall,
     or1, or2, od1, od2,
     ir1, ir2, id1, id2,
-    realign=false, l, length, height,
+    realign, l, length, height,
     anchor, spin=0, orient=UP, orounding1,irounding1,orounding2,irounding2,rounding1,rounding2,rounding,
     ochamfer1,ichamfer1,ochamfer2,ichamfer2,chamfer1,chamfer2,chamfer,irounding,ichamfer,orounding,ochamfer,
     teardrop=false, clip_angle, shift=[0,0],
     ifn, rounding_fn, circum=false
 ) = no_function("tube");
 
-
-
 module tube(
     h, or, ir, center,
-    od, id, wall,
+    _named, od, id, wall,
     or1, or2, od1, od2,
     ir1, ir2, id1, id2,
-    realign=false, l, length, height,
+    realign, l, length, height,
     anchor, spin=0, orient=UP, orounding1,irounding1,orounding2,irounding2,rounding1,rounding2,rounding,
     ochamfer1,ichamfer1,ochamfer2,ichamfer2,chamfer1,chamfer2,chamfer,irounding,ichamfer,orounding,ochamfer,
-    teardrop=false, clip_angle, shift=[0,0],
+    teardrop=false, clip_angle=90, shift=[0,0],
     ifn, rounding_fn, circum=false
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    circum_check =
+        assert(
+            in_list(circum,[false,true,"inner","outer","both"]),
+            "\ncircum must be false, true, \"inner\", \"outer\", or \"both\"."
+        );
+
     h = one_defined([h,l,height,length],"h,l,height,length",dflt=1);
+
     orr1 = get_radius(r1=or1, r=or, d1=od1, d=od, dflt=undef);
     orr2 = get_radius(r1=or2, r=or, d1=od2, d=od, dflt=undef);
     irr1 = get_radius(r1=ir1, r=ir, d1=id1, d=id, dflt=undef);
     irr2 = get_radius(r1=ir2, r=ir, d1=id2, d=id, dflt=undef);
-    wall = default(wall, 1);
+
+    wall_defined = is_def(wall);
+    wall = default(wall,1);
+
+    circum_inner = in_list(circum,[true,"inner","both"]);
+    circum_outer = in_list(circum,["outer","both"]);
+
+    /*
+     * These tests are deliberately made against the explicitly supplied
+     * radius/diameter values before any missing dimension is derived.
+     */
+    circum_validate =
+        assert(!(wall_defined && circum_outer && is_undef(orr1) && is_undef(orr2)),
+              "\nCannot give circum=\"outer\" unless an outer diameter or radius is explicitly given.")
+        assert(!(wall_defined && circum_inner && is_undef(irr1) && is_undef(irr2)),
+              "\nCannot give circum=\"inner\" or circum=true unless an inner diameter or radius is explicitly given.");
+
+    /*
+     * Establish the idealized dimensions.  These remain separate from
+     * the polygon circumradii because attachment geometry uses the
+     * idealized dimensions.
+     */
     r1 = default(orr1, u_add(irr1,wall));
     r2 = default(orr2, u_add(irr2,wall));
     ir1 = default(irr1, u_sub(orr1,wall));
     ir2 = default(irr2, u_sub(orr2,wall));
+
     checks =
+        assert(!wall_defined || wall >= 0,"\nWall thickness must be nonnegative.")
+        assert(is_undef(orr1) || orr1 > 0,"\nOuter radius/diameter must be positive.")
+        assert(is_undef(orr2) || orr2 > 0,"\nOuter radius/diameter must be positive.")
+        assert(is_undef(irr1) || irr1 >= 0,"\nInner radius/diameter must be nonnegative.")
+        assert(is_undef(irr2) || irr2 >= 0,"\nInner radius/diameter must be nonnegative.")
+        assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+        assert(num_defined([anchor,center])<2, "\nCannot give both anchor and center.")
         assert(is_vector(shift,2), "\n'shift' must be a 2D vector.")
-        assert(all_defined([r1, r2, ir1, ir2]), "\nMust specify two of inner radius/diam, outer radius/diam, and wall width.")
+        assert(all_defined([r1,r2,ir1,ir2]), "\nMust specify two of inner radius/diam, outer radius/diam, and wall width.")
         assert(num_defined([rounding,chamfer])<2, "\nCannot give both rounding and chamfer.")
         assert(num_defined([irounding,ichamfer])<2, "\nCannot give both irounding and ichamfer.")
         assert(num_defined([orounding,ochamfer])<2, "\nCannot give both orounding and ochamfer.")
         assert(num_defined([rounding1,chamfer1])<2, "\nCannot give both rounding1 and chamfer1.")
-        assert(num_defined([irounding1,ichamfer1])<2, "\nCannot give both irounding1 and ichamfern.")
+        assert(num_defined([irounding1,ichamfer1])<2, "\nCannot give both irounding1 and ichamfer1.")
         assert(num_defined([orounding1,ochamfer1])<2, "\nCannot give both orounding1 and ochamfer1.")
         assert(num_defined([rounding2,chamfer2])<2, "\nCannot give both rounding2 and chamfer2.")
-        assert(num_defined([irounding2,ichamfer2])<2, "\nCannot give both irounding2 and ichamfern.")
+        assert(num_defined([irounding2,ichamfer2])<2, "\nCannot give both irounding2 and ichamfer2.")
         assert(num_defined([orounding2,ochamfer2])<2, "\nCannot give both orounding2 and ochamfer2.");
-    names = ["irounding","orounding","rounding","irounding1","irounding2","orounding1","orounding2",
-             "ichamfer","ochamfer","chamfer","ichamfer1","ichamfer2","ochamfer1","ochamfer2"];
-    vals =  [irounding,orounding,rounding,irounding1,irounding2,orounding1,orounding2,
-             ichamfer,ochamfer,chamfer,ichamfer1,ichamfer2,ochamfer1,ochamfer2];
+
+    names = [
+        "irounding","orounding","rounding",
+        "irounding1","irounding2","orounding1","orounding2",
+        "ichamfer","ochamfer","chamfer",
+        "ichamfer1","ichamfer2","ochamfer1","ochamfer2"
+    ];
+
+    vals = [
+        irounding,orounding,rounding,
+        irounding1,irounding2,orounding1,orounding2,
+        ichamfer,ochamfer,chamfer,
+        ichamfer1,ichamfer2,ochamfer1,ochamfer2
+    ];
+
     bad = [for(i=idx(names)) if (is_def(vals[i]) && !is_finite(vals[i])) i];
-    checks2 = assert(bad==[],str("\nRounding/chamfer parameters must be numbers. The following are invalid: ",
-                                 select(names,bad)));
+
+    checks2 =
+        assert(
+            bad==[],
+            str("\nRounding/chamfer parameters must be numbers. The following are invalid: ",
+                select(names,bad))
+        );
+
     findval = function (factor,vlist,i=0)
-         i>=len(vlist) || is_def(vlist[i][1]) ? undef
-                      : is_def(vlist[i][0]) ? factor*vlist[i][0]
-                      : findval(factor,vlist,i+1);
+        i>=len(vlist) || is_def(vlist[i][1]) ? undef
+        : is_def(vlist[i][0]) ? factor*vlist[i][0]
+        : findval(factor,vlist,i+1);
+
     irounding1 = findval(-1,[[irounding1,ichamfer1],[rounding1,chamfer1],[irounding,ichamfer],[rounding,chamfer]]);
     irounding2 = findval(-1,[[irounding2,ichamfer2],[rounding2,chamfer2],[irounding,ichamfer],[rounding,chamfer]]);
     orounding1 = findval(1,[[orounding1,ochamfer1],[rounding1,chamfer1],[orounding,ochamfer],[rounding,chamfer]]);
@@ -3015,61 +3990,145 @@ module tube(
     ochamfer1 = findval(1,[[ochamfer1,orounding1],[chamfer1,rounding1],[ochamfer,orounding],[chamfer,rounding]]);
     ochamfer2 = findval(1,[[ochamfer2,orounding2],[chamfer2,rounding2],[ochamfer,orounding],[chamfer,rounding]]);
 
-    /*  This is too restrictive, at least on cones 
-    dummy = 
-      assert( first_defined([irounding1,ichamfer1,0])+first_defined([orounding1,ochamfer1,0]) <= r1-ir1, "\nChamfer/rounding doesn't fit at bottom.")
-      assert( first_defined([irounding2,ichamfer2,0])+first_defined([orounding2,ochamfer2,0]) <= r2-ir2, "\nChamfer/rounding doesn't fit at top.")
-      assert( -first_defined([irounding1,ichamfer1,0])<ir1, "\nNegative inside chamfer/rounding doesn't fit at bottom.")
-      assert( -first_defined([irounding2,ichamfer2,0])<ir1, "\nNegative inside chamfer/rounding doesn't fit at top.");
-    */
-
     anchor = get_anchor(anchor, center, BOT, CENTER);
 
+    /*
+     * realign must be established before calculating the polygon wall,
+     * because the wall calculation depends on the relative alignment
+     * of the two polygons.
+     */
+    realign = default(realign, circum_inner || circum_outer);
+
+    /*
+     * The inner and outer polygons can have different facet counts.
+     */
     osides = segs(max(r1,r2));
     isides = default(ifn, segs(max(ir1,ir2)));
 
-    adj_ir1 = circum ? ir1/cos(180/isides) : ir1;
-    adj_ir2 = circum ? ir2/cos(180/isides) : ir2;
+    /*
+     * These are the actual polygon circumradii used to construct the
+     * tube.  r1/r2/ir1/ir2 remain the idealized dimensions for
+     * attachment geometry.
+     *
+     * Convert explicitly supplied dimensions to polygon circumradii.
+     * A dimension derived from wall is handled below and is therefore
+     * not circum-adjusted.
+     */
+    inner_circum1 =
+        is_def(irr1) && circum_inner
+            ? ir1 / cos(180/isides)
+            : ir1;
 
-    
-    morecheck=
-        assert(adj_ir1 <= r1, "\nInner radius is larger than outer radius.")
-        assert(adj_ir2 <= r2, "\nInner radius is larger than outer radius.");
+    inner_circum2 =
+        is_def(irr2) && circum_inner
+            ? ir2 / cos(180/isides)
+            : ir2;
 
+    outer_circum1 =
+        is_def(orr1) && circum_outer
+            ? r1 / cos(180/osides)
+            : r1;
+
+    outer_circum2 =
+        is_def(orr2) && circum_outer
+            ? r2 / cos(180/osides)
+            : r2;
+
+    /*
+     * wall always specifies the minimum distance between the polygons.
+     * If an inner dimension is explicitly supplied, derive the outer
+     * polygon from it.  Otherwise derive the inner polygon from the
+     * explicitly supplied outer dimension.
+     */
+    adj_ir1 = wall_defined && !is_def(irr1)
+      ? _tube_inner_radius(isides,osides,outer_circum1,wall,realign)
+      : inner_circum1;
+
+    adj_ir2 = wall_defined && !is_def(irr2)
+      ? _tube_inner_radius(isides,osides,outer_circum2,wall,realign)
+      : inner_circum2;
+
+    adj_r1 = wall_defined && !is_def(orr1)
+      ? _tube_outer_radius(isides,osides,inner_circum1,wall,realign)
+      : outer_circum1;
+
+    adj_r2 = wall_defined && !is_def(orr2)
+      ? _tube_outer_radius(isides,osides,inner_circum2,wall,realign)
+      : outer_circum2;
+
+    morecheck =
+        assert(adj_ir1 <= adj_r1, "\nInner radius is larger than outer radius.")
+        assert(adj_ir2 <= adj_r2, "\nInner radius is larger than outer radius.");
 
     $fn = default(rounding_fn,$fn);
 
-    outside= [
-               [0,-h/2],
-               each _cyl_path(r1,r2,h, 
-                              chamfer1=ochamfer1, chamfer2=ochamfer2,
-                              rounding1=orounding1, rounding2=orounding2,
-                              teardrop=teardrop, clip_angle=clip_angle,n=osides, noscale=true),
-               [0,h/2]
-             ];
-    ipath = _cyl_path(adj_ir1,adj_ir2,h, 
-                      chamfer1=ichamfer1, chamfer2=ichamfer2,
-                      rounding1=irounding1,rounding2=irounding2,n=isides, noscale=!circum);
+    outside = [
+        [0,-h/2],
+        each _cyl_path(
+            adj_r1,adj_r2,h,
+            chamfer1=ochamfer1,
+            chamfer2=ochamfer2,
+            rounding1=orounding1,
+            rounding2=orounding2,
+            teardrop=teardrop,
+            clip_angle=clip_angle,
+            n=osides,
+            noscale=!circum_outer
+        ),
+        [0,h/2]
+    ];
+
+    ipath = _cyl_path(
+        adj_ir1,adj_ir2,h,
+        chamfer1=ichamfer1,
+        chamfer2=ichamfer2,
+        rounding1=irounding1,
+        rounding2=irounding2,
+        n=isides,
+        noscale=!circum_inner
+    );
+
     inside = [
-               [0,-h/2-1],
-               ipath[0]-[0,1],
-               each ipath, 
-               last(ipath)+[0,1],
-               [0,h/2+1]
-             ];
+        [0,-h/2-1],
+        ipath[0]-[0,1],
+        each ipath,
+        last(ipath)+[0,1],
+        [0,h/2+1]
+    ];
+
+    /*
+     * Attachment geometry deliberately uses the idealized dimensions,
+     * not the polygon circumradii.
+     */
     parts = [
-               define_part("inside", attach_geom(r1=ir1, r2=ir2, l=h), inside=true)
-            ];
-    attachable(anchor,spin,orient, r1=r1, r2=r2, l=h, parts=parts) {
-        down(h/2) skew(sxz=shift.x/h, syz=shift.y/h) up(h/2) 
-          difference(){
-            zrot(realign? 180/osides : 0)rotate_extrude($fn=osides,angle=360) polygon(outside);
-            zrot(realign? 180/isides : 0)rotate_extrude($fn=isides,angle=360) polygon(inside);
-          }
+        define_part(
+            "inside",
+            attach_geom(r1=ir1, r2=ir2, l=h, shift=shift),
+            inside=true
+        )
+    ];
+
+    attachable(
+        anchor,spin,orient,
+        r1=r1,r2=r2,l=h,shift=shift,
+        parts=parts
+    ) {
+        down(h/2)
+            skew(sxz=shift.x/h, syz=shift.y/h)
+            up(h/2)
+            difference() {
+                zrot(realign ? 180/osides : 0)
+                    rotate_extrude($fn=osides,angle=360)
+                    polygon(outside);
+
+                zrot(realign ? 180/isides : 0)
+                    rotate_extrude($fn=isides,angle=360)
+                    polygon(inside);
+            }
+
         children();
     }
-}    
-
+}
 
 
 // Function&Module: pie_slice()
@@ -3078,7 +4137,20 @@ module tube(
 // Topics: Shapes (3D), Attachable, VNF Generators
 // See Also: wedge()
 // Description:
-//   Creates a pie slice shape.
+//   Creates a cylindrical or tapered sector sweeping counterclockwise from RIGHT through `ang` degrees.
+//   CENTER, TOP and BOT are on the cylinder axis. Any XY direction within the sweep, including either
+//   endpoint, uses the normal cylinder/cone anchor. Outside the sweep, directions snap to the nominal
+//   cut faces and longitudinal edges. Snapping uses the angle in plan view, independent of taper.
+//   For a sweep under 180 degrees, the nearest face normal or edge bisector wins. Ties favor faces.
+//   At 180 degrees, the flat face and its two ends follow the {{hemicyl()}} rule.
+//   For larger sweeps, the middle third of the missing angle selects the center edge. On either side,
+//   the sixth nearest the arc selects the outer edge and the next sixth selects the cut face.
+//   A full turn uses ordinary cylinder/cone anchors.
+//   .
+//   Sideways edge anchors point along the outward 3D face-normal bisector, with spin along the edge
+//   toward its top. They supply `$edge_length` and the interior `$edge_angle`. At a reflex center
+//   edge the angle is greater than 180 degrees. Combining a vector with TOP or BOT selects the
+//   corresponding cap edge or vertex. A named edge endpoint keeps the longitudinal edge frame.
 //
 // Usage: As Module
 //   pie_slice(l|h=|height=|length=, r, ang, [center]);
@@ -3092,20 +4164,28 @@ module tube(
 //   pie_slice(l|h, r, ang, ...) ATTACHMENTS;
 //
 // Arguments:
-//   h / l / height / length = height of pie slice.
-//   r = radius of pie slice.
-//   ang = pie slice angle in degrees.
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=UP`.
+//   h / l / height / length = height of pie slice. Default: 1
+//   r = radius of pie slice. Default: 10
+//   ang = pie slice angle in degrees, greater than 0 and at most 360. Default: 30
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.  Default: `anchor=BOTTOM`
 //   ---
 //   r1 = bottom radius of pie slice.
 //   r2 = top radius of pie slice.
 //   d = diameter of pie slice.
 //   d1 = bottom diameter of pie slice.
 //   d2 = top diameter of pie slice.
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `BOTTOM`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 //
+// Named Anchors:
+//   "start_face" = Midpoint of the radial cut at 0 degrees, facing outward.
+//   "end_face" = Midpoint of the radial cut at `ang` degrees, facing outward.
+//   "start_edge", "end_edge" = Midpoints of the two edges where the cuts meet the curved wall.
+//   "center_edge" = Midpoint of the edge where the cuts meet. At 180 degrees it is the flat-face center and has no edge information.
+//   "start_edge_top", "start_edge_bot" = Endpoints of "start_edge", with its direction, spin and mask dimensions.
+//   "end_edge_top", "end_edge_bot" = Corresponding endpoints of "end_edge".
+//   "center_edge_top", "center_edge_bot" = Corresponding endpoints of "center_edge".
 // Example: Cylindrical Pie Slice
 //   pie_slice(ang=45, l=20, r=30);
 // Example: Conical Pie Slice
@@ -3118,16 +4198,22 @@ module tube(
 
 module pie_slice(
     h, r, ang=30, center,
-    r1, r2, d, d1, d2, l, length, height,
+    _named, r1, r2, d, d1, d2, l, length, height,
     anchor, spin=0, orient=UP
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
+    dummy =
+      assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+      assert(num_defined([anchor,center])<2,"\nCannot give both anchor and center.");
     l = one_defined([l, h,height,length],"l,h,height,length",dflt=1);
     r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=10);
     r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=10);
     maxd = max(r1,r2)+0.1;
     anchor = get_anchor(anchor, center, BOT, BOT);
-    attachable(anchor,spin,orient, r1=r1, r2=r2, l=l) {
-        difference() {
+    geom = _pie_slice_geom(ang,r1,r2,l);
+    attachable(anchor,spin,orient, geom=geom) {
+        if (ang==360) cyl(r1=r1, r2=r2, h=l);
+        else difference() {
             cyl(r1=r1, r2=r2, h=l);
             if (ang<180) rotate(ang) back(maxd/2) cube([2*maxd, maxd, l+0.1], center=true);
             difference() {
@@ -3141,30 +4227,92 @@ module pie_slice(
 
 function pie_slice(
     h, r, ang=30, center,
-    r1, r2, d, d1, d2, l, length, height,
+    _named, r1, r2, d, d1, d2, l, length, height,
     anchor, spin=0, orient=UP
-) = let(
+) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
+    let(
         anchor = get_anchor(anchor, center, BOT, BOT),
         l = one_defined([l, h,height,length],"l,h,height,length",dflt=1),
         r1 = get_radius(r1=r1, r=r, d1=d1, d=d, dflt=10),
         r2 = get_radius(r1=r2, r=r, d1=d2, d=d, dflt=10),
-        maxd = max(r1,r2)+0.1,
+        geom = _pie_slice_geom(ang,r1,r2,l),
         sides = ceil(segs(max(r1,r2))*ang/360),
-        step = ang/sides,
-        vnf = vnf_vertex_array(
+        vnf = ang==360 ? cyl(r1=r1,r2=r2,h=l,anchor=CENTER) : vnf_vertex_array(
             points=[
                 for (u = [0,1]) let(
                     h = lerp(-l/2,l/2,u),
                     r = lerp(r1,r2,u)
                 ) [
-                    for (theta = [0:step:ang+EPSILON])
-                        cylindrical_to_xyz(r,theta,h),
+                    for (i = [0:1:sides])
+                        cylindrical_to_xyz(r,ang*i/sides,h),
                     [0,0,h]
                 ]
             ],
             col_wrap=true, caps=true, reverse=true
         )
-    ) reorient(anchor,spin,orient, r1=r1, r2=r2, l=l, p=vnf);
+    ) reorient(anchor,spin,orient, geom=geom, p=min(r1,r2)==0 ? vnf_merge_points(vnf) : vnf);
+
+
+// theta is strictly in the missing arc. Work from the nearer cut to make the rule symmetric.
+function _pie_slice_snap(theta, ang) =
+    let(
+        gap = 360-ang,
+        from_end = theta-ang,
+        from_start = 360-theta,
+        start = from_start < from_end,
+        dist = min(from_start,from_end),
+        // For a convex sector the outer edge, cut face and center edge have guide
+        // directions 45, 90 and gap/2 degrees from this end of the arc.
+        edge_limit = ang<=180 ? (45+90)/2 : gap/6,
+        face_limit = ang<180 ? (90+gap/2)/2 : gap/3
+    )
+    dist < edge_limit && !approx(dist,edge_limit) ? (start ? "start_edge" : "end_edge") :
+    ang!=180 && (dist<=face_limit || approx(dist,face_limit)) ? (start ? "start_face" : "end_face") :
+    "center_edge";
+
+
+// One frame definition serves named features and snapped vectors. Only vector anchors
+// combine the lateral frame with the cap normal when their Z component is nonzero.
+function _pie_slice_frame(feature, level, ang, r1, r2, h, cap=false) =
+    let(
+        center = feature=="center_edge",
+        start = feature=="start_face" || feature=="start_edge",
+        rim = feature=="start_edge" || feature=="end_edge",
+        radial = zrot(start ? 0 : ang, p=RIGHT),
+        cut_normal = start ? FWD : zrot(ang,p=BACK),
+        radius = lerp(r1,r2,(level+1)/2),
+        pos = level*h/2*UP + (center ? CENTER : (rim ? radius : radius/2)*radial),
+        slope = r2-r1,
+        edge_axis = rim ? unit(h*UP+slope*radial) : UP,
+        wall_normal = unit(h*radial-slope*UP),
+        side_normal = center ? -zrot(ang/2,p=RIGHT) :
+                      rim ? unit(cut_normal+wall_normal) : cut_normal,
+        dir = cap ? unit(side_normal+level*UP) : side_normal,
+        long_edge = rim || (center && ang!=180),
+        cap_edge = cap && !long_edge,
+        spin_dir = cap_edge ? cross(side_normal,level*UP) : edge_axis,
+        info = cap_edge ? [["edge_angle",90],["edge_length",center ? 2*radius : radius]] :
+               cap || !long_edge ? undef :
+               [["edge_angle",rim ? 90 : ang],["edge_length",rim ? hypot(h,slope) : h]]
+    ) [pos, dir, _compute_spin(dir,spin_dir,BACK), if (is_def(info)) info];
+
+
+function _pie_slice_geom(ang,r1,r2,h) =
+    assert(is_finite(ang) && ang>0 && ang<=360, "\nang must be greater than 0 and at most 360 degrees.")
+    assert(is_finite(h) && h>0, "\nh must be positive.")
+    ang==360 ? attach_geom(r1=r1,r2=r2,l=h) :
+    let(
+        names = [for (feature=["start_face","end_face","start_edge","end_edge","center_edge"])
+                    for (level=(feature=="start_face" || feature=="end_face") ? [0] : [-1,0,1])
+                        concat([str(feature,level<0 ? "_bot" : level>0 ? "_top" : "")],
+                               _pie_slice_frame(feature,level,ang,r1,r2,h))],
+        override = function(a)
+            let(theta=posmod(atan2(a.y,a.x),360))
+            (a.x==0 && a.y==0) || theta<=ang || approx(theta,ang) || approx(theta,360)
+            || (a.z==-1 && r1==0) || (a.z==1 && r2==0) ? undef :
+            _pie_slice_frame(_pie_slice_snap(theta,ang),a.z,ang,r1,r2,h,cap=a.z!=0)
+    ) attach_geom(r1=r1,r2=r2,l=h,anchors=names,override=override);
 
 
 
@@ -3206,15 +4354,18 @@ function pie_slice(
 // Example: Standard Connectors
 //   sphere(d=50) show_anchors();
 
-module sphere(r, d, anchor=CENTER, spin=0, orient=UP) {
+module sphere(r, _named, d, anchor=CENTER, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 1 is accepted)");
     r = get_radius(r=r, d=d, dflt=1);
+    dummy = assert(is_finite(r) && r>=0, "\nr must be a non-negative number.");
     attachable(anchor,spin,orient, r=r) {
             _sphere(r=r);
             children();
     }
 }
 
-function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
+function sphere(r, _named, d, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 1 is accepted)") :
     spheroid(r=r, d=d, style="orig", anchor=anchor, spin=spin, orient=orient);
 
 
@@ -3223,13 +4374,18 @@ function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
 // SynTags: Geom, VNF
 // Topics: Shapes (3D), Attachable, VNF Generators
 // See Also: sphere()
-// Usage: Typical
-//   spheroid(r|d, [circum], [style]) [ATTACHMENTS];
-// Usage: As Function
-//   vnf = spheroid(r|d, [circum], [style]);
+// Usage: As a Module
+//   spheroid(r, [style], [circum=]) [ATTACHMENTS];
+//   spheroid(d=, [style=], [circum=]) [ATTACHMENTS];
+// Usage: As a Function
+//   vnf = spheroid(r, [style], [circum=]);
+//   vnf = spheroid(d=, [style=], [circum=]);
 // Description:
 //   Creates a spheroid object, with support for anchoring and attachments.
-//   This is a drop-in replacement for the built-in `sphere()` module.
+//   This is a drop-in replacement for the built-in `sphere()` module.  The `r` or `d` value can
+//   be a 3-vector to produce an ellipsoid.  This differs from scaling the ellipsoid manually because
+//   it doesn't rescale children that you attach to the ellipsoid.
+//   . 
 //   When called as a function, returns a [VNF](vnf.scad) for a spheroid.
 //   The exact triangulation of this spheroid can be controlled via the `style=`
 //   argument, where the value can be one of `"orig"`, `"aligned"`, `"stagger"`,
@@ -3257,11 +4413,14 @@ function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
 //   the radius on the axes is equal to the specified radius, which is the *minimum* radius of the circumscribed sphere.
 //   The same thing is true for style="icosa" when $fn is a multiple of 10. This enables you to create spherical
 //   holes with guaranteed on-axis dimensions.
+//   .
+//   The "octa" style has the property that it blends neatly with a cylinder of the same $fn along any of the coordinate axes.
+//   This is true for both the regular and circumscribed "octa" spheroid.  
 // Arguments:
-//   r = Radius of the spheroid.
+//   r = Radius of the spheroid or 3-vector giving the 3 semiaxes.
 //   style = The style of the spheroid's construction. One of "orig", "aligned", "stagger", "octa", or "icosa".  Default: "aligned"
 //   ---
-//   d = Diameter of the spheroid.
+//   d = Diameter of the spheroid or 3-vector giving three axes lengths.
 //   circum = If true, the approximate sphere circumscribes the true sphere of the requested size.  Otherwise inscribes.  Note that for some styles, the circumscribed sphere looks different than the inscribed sphere.  Default: false (inscribes)
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
@@ -3286,6 +4445,16 @@ function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
 //   spheroid(d=100, style="icosa", $fn=10);
 // Example: style="icosa", circum=true.  This style has hexagons and 12 pentagons, similar to (but not the same as) a soccer ball.
 //   spheroid(d=100, style="icosa", circum=true, $fn=10);
+// Example: Joining "octa" style spheroid to a x-aligned cylinder
+//   $fn=16;
+//   spheroid(r=10, style="octa");
+//   xcyl(r=10, h=15, anchor=RIGHT);
+// Example: Joining "octa" style spheroid to a x-aligned cylinder with `circum=true`.  Here the sphere is green and the cylinder a tiny bit oversized to prevent z-fighting where the faces of the cylinder and sphere overlap.  
+//   $fn=16;
+//   color("lightblue")spheroid(r=10, style="octa", circum=true);
+//   xcyl(r=10.01, h=15, anchor=RIGHT, circum=true);
+// Example: Ellipsoid
+//   spheroid(r=[100,50,35]);
 // Example: Anchoring
 //   spheroid(d=100, anchor=FRONT);
 // Example: Spin
@@ -3297,7 +4466,7 @@ function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
 // Example: Called as Function
 //   vnf = spheroid(d=100, style="icosa");
 //   vnf_polyhedron(vnf);
-// Example: With "orig" the circumscribing sphere has the same form.  The green sphere is a tiny bit oversized so it pokes through the low points in the circumscribed sphere with low $fn.  This demonstrates that these spheres are in fact circumscribing.
+// Example: With "orig" the circumscribing sphere has the same form.  The green sphere has a very high `$fn` so it is very close to spherical, and it is a tiny bit oversized so it pokes through the low points in the circumscribed sphere with low `$fn`.  An equal sized green dot in the middle of every face demonstrates that these spheres are in fact circumscribing.
 //   color("green")spheroid(r=10.01, $fn=256);
 //   spheroid(r=10, style="orig", circum=true, $fn=16);
 // Example: With "aligned" the same is true: the circumscribing sphere is also aligned, if $fn is divisible by 4.
@@ -3313,13 +4482,15 @@ function sphere(r, d, anchor=CENTER, spin=0, orient=UP) =
 //   color("green")spheroid(r=10.01, $fn=256);
 //   spheroid(r=10, style="icosa", circum=true, $fn=16);
 
-module spheroid(r, style="aligned", d, circum=false, dual=false, anchor=CENTER, spin=0, orient=UP)
+module spheroid(r, style="aligned", _named, d, circum=false, dual=false, anchor=CENTER, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     r = get_radius(r=r, d=d, dflt=1);
-    sides = segs(r);
-    vsides = ceil(sides/2);
+    assert((is_finite(r) && r>=0) || (is_vector(r,3) && all_positive(r)),"\nr/d must be a nonnegative value or a positive 3-vector");
     attachable(anchor,spin,orient, r=r) {
         if (style=="orig" && !circum) {
+            sides = segs(min(r));
+            vsides = ceil(sides/2);
             merids = [ for (i=[0:1:vsides-1]) 90-(i+0.5)*180/vsides ];
             path = [
                 let(a = merids[0]) [0, sin(a)],
@@ -3331,9 +4502,11 @@ module spheroid(r, style="aligned", d, circum=false, dual=false, anchor=CENTER, 
         // Don't now how to construct faces for these efficiently, so use hull_points, which
         // is much faster than using hull() as happens in the spheroid() function
         else if (circum && (style=="octa" || style=="icosa")) {
-            orig_sphere = spheroid(r,style,circum=false);
+            minr = min(r);
+            scale = r/minr;
+            orig_sphere = spheroid(r=minr,style=style,circum=false);
             dualvert = _dual_vertices(orig_sphere);
-            hull_points(dualvert,fast=true);
+            hull_points(scale(scale,dualvert),fast=true);
         } else {
             vnf = spheroid(r=r, circum=circum, style=style);
             vnf_polyhedron(vnf, convexity=2);
@@ -3359,18 +4532,187 @@ function _dual_vertices(vnf) =
   ];
 
 
-function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, orient=UP) =
+function _vector_planes_intersection(A, B, C, D) =
     let(
-        r = get_radius(r=r, d=d, dflt=1),
-        hsides = segs(r),
+        // Normal vectors to the planes containing each great circle
+        n1 = cross(A, B),
+        n2 = cross(C, D),
+
+        // The intersection line direction
+        line_dir = cross(n1, n2),
+        line_len = norm(line_dir),
+
+        // Normalize to get point on unit sphere
+        isect = line_dir / line_len
+    )
+    isect;
+
+
+function _make_octa_sphere(r) =
+let(
+    // Get number of triangles on each side of each octants.
+    subdivs = quantup(segs(r),4)/4,
+
+    pts = [
+        for (row = [subdivs:-1:0]) [
+            for (col = [0:1:subdivs-row])
+            let(
+                // row corresponds to x index, col to y index
+                z_idx = row,
+                y_idx = col,
+                x_idx = subdivs - row - col,
+
+                yu = 90 * y_idx / subdivs,
+                zu = 90 * z_idx / subdivs,
+
+                ycos = cos(yu),
+                ysin = sin(yu),
+                zcos = cos(zu),
+                zsin = sin(zu),
+
+                // Special cases: edges
+                pt = (x_idx == 0) ? [0, zcos, zsin] :  // Y-Z edge
+                     (y_idx == 0) ? [zcos, 0, zsin] :  // X-Z edge
+                     (z_idx == 0) ? [ycos, ysin, 0] :  // X-Y edge
+
+                     // Interior points
+                     let(
+                         yu2 = 90 - yu,
+                         xu2 = 90 * (subdivs - x_idx) / subdivs,
+
+                         ysin2 = sin(yu2),
+                         ycos2 = cos(yu2),
+                         xsin2 = sin(xu2),
+                         xcos2 = cos(xu2),
+
+                         // For the arc with constant z-ratio (in the "z-plane")
+                         // This arc goes from the X-Z edge to the Y-Z edge
+                         // At the X-Z edge (y=0), we have the point at z_idx
+                         xz_edge_pt = [zcos, 0, zsin],
+                         // At the Y-Z edge (x=0), we have the point at z_idx
+                         yz_edge_pt = [0, zcos, zsin],
+
+                         // For the arc with constant y-ratio (in the "y-plane")
+                         // This arc goes from the X-Y edge to the Y-Z edge
+                         // At the X-Y edge (z=0), we have the point at y_idx
+                         xy_edge_pt = [ycos, ysin, 0],
+                         // At the Y-Z edge (x=0), we have the point at y_idx
+                         yz_edge_pt2 = [0, ycos2, ysin2],
+
+                         // For the arc with constant x-ratio (in the "x-plane")
+                         // This arc goes from the X-Y edge to the X-Z edge
+                         // At the X-Y edge (z=0), we have the point at x_idx
+                         xy_edge_pt2 = [xcos2, xsin2, 0],
+                         // At the X-Z edge (y=0), we have the point at x_idx
+                         xz_edge_pt2 = [xcos2, 0, xsin2],
+
+                         // Find all three intersections
+                         int_z_y = _vector_planes_intersection(xz_edge_pt, yz_edge_pt, xy_edge_pt, yz_edge_pt2),
+                         int_z_x = _vector_planes_intersection(xz_edge_pt, yz_edge_pt, xy_edge_pt2, xz_edge_pt2),
+                         int_y_x = _vector_planes_intersection(xy_edge_pt, yz_edge_pt2, xy_edge_pt2, xz_edge_pt2),
+
+                         // Average and normalize
+                         isect = unit(int_z_y + int_z_x + int_y_x)
+                     )
+                     isect
+            )
+            pt
+        ]
+    ] * r,
+    rows = [
+        [ pts[0][0] ],
+
+        for (row = [1:1:subdivs]) [
+            for (a = [0:90:359])
+            each zrot(a, p=select(pts[row], [0:1:row-1]))
+        ],
+
+        for (row = [subdivs-1:-1:1]) [
+            for (a = [0:90:359])
+            each zrot(a, p=zflip(p=select(pts[row], [0:1:row-1])))
+        ],
+
+        [ zflip(p=pts[0][0]) ]
+    ],
+    verts = flatten(rows),
+    offsets = cumsum([0, for (row = rows) len(row)]),
+    faces = [
+        for (i = [0:1:len(rows[1])-1])
+            let(
+                l1 = len(rows[1]),
+                o1 = offsets[1]
+            )
+            [i+o1, 0, (i+1)%l1+o1],
+
+        for (j = [1:1:subdivs-1])
+            let(
+                l1 = len(rows[j]),
+                l2 = len(rows[j+1]),
+                o1 = offsets[j],
+                o2 = offsets[j+1],
+                q1 = len(rows[j])/4,
+                q2 = len(rows[j+1])/4
+            )
+            for (n = [0:1:3])
+                each [
+                    [o2+q2*n, o1+q1*n, o2+(q2*n+1)%l2],
+                    for (i = [0:1:q1-1]) each [
+                        [o2+(i+q2*n+1)%l2, o1+(i+q1*n+1)%l1, o2+(i+q2*n+2)%l2],
+                        [o2+(i+q2*n+1)%l2, o1+(i+q1*n)%l1, o1+(i+q1*n+1)%l1]
+                    ]
+                ],
+
+        for (j = [subdivs:1:2*subdivs-2])
+            let(
+                l1 = len(rows[j]),
+                l2 = len(rows[j+1]),
+                o1 = offsets[j],
+                o2 = offsets[j+1],
+                q1 = len(rows[j])/4,
+                q2 = len(rows[j+1])/4
+            )
+            for (n = [0:1:3])
+                each [
+                    [o2+q2*n, o1+q1*n, o1+(q1*n+1)%l1],
+                    for (i = [0:1:q1-2]) each [
+                        [o2+(i+q2*n)%l2, o1+(i+q1*n+1)%l1, o2+(i+q2*n+1)%l2],
+                        [o1+(i+q1*n+2)%l1, o2+(i+q2*n+1)%l2, o1+(i+q1*n+1)%l1]
+                    ]
+                ],
+
+        for (i = [0:1:3])
+            let(
+                row = len(rows) -2,
+                l1 = len(rows[row]),
+                o1 = offsets[row],
+                o2 = offsets[row+1]
+            )
+            [o2, o1+i, o1+(i+1)%l1]
+    ]
+) [verts, faces];
+
+
+function spheroid(r, style="aligned", _named, d, circum=false, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 2 are accepted)") :
+    assert(in_list(style, ["orig", "aligned", "stagger", "octa", "icosa"]))
+    let(
+        r = get_radius(r=r, d=d, dflt=1)
+    )
+    is_vector(r,3) ? let(
+                         minr = min(r),
+                         scale = r/minr
+                     )
+                     reorient(anchor,spin,orient, r=r,
+                         p=scale(scale,spheroid(r=minr, style=style, circum=circum, anchor="origin")))
+  : let(
+        hsides = segs(min(r)),
         vsides = max(2,ceil(hsides/2)),
-        octa_steps = round(max(4,hsides)/4),
         icosa_steps = round(max(5,hsides)/5),
         stagger = style=="stagger"
      )
      circum && style=="orig" ?
          let(
-              orig_sphere = spheroid(r,"aligned",circum=false),
+              orig_sphere = spheroid(r=r,style="aligned",circum=false),
               dualvert = zrot(360/hsides/2,_dual_vertices(orig_sphere)),
               culledvert = [
                               [for(i=[0:2:2*hsides-1]) dualvert[i]],
@@ -3384,11 +4726,15 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
      :
      circum && (style=="octa" || style=="icosa") ?
          let(
-              orig_sphere = spheroid(r,style,circum=false),
+              orig_sphere = spheroid(r=r,style=style,circum=false),
               dualvert = _dual_vertices(orig_sphere),
               faces = hull(dualvert)
          )
          [reorient(anchor,spin,orient, r=r, p=dualvert), faces]
+     :
+     style=="octa" ?
+         let( vnf = _make_octa_sphere(r) )
+         reorient(anchor,spin,orient, r=r, p=vnf)
      :
      style=="icosa" ?    // subdivide faces of an icosahedron and project them onto a sphere
          let(
@@ -3418,10 +4764,10 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
          [reorient(anchor,spin,orient, r=r, p=fullvert), fullfaces]
      :
      let(
-        verts = circum && style=="stagger" ? _dual_vertices(spheroid(r,style,circum=false))
+        verts = circum && style=="stagger" ? _dual_vertices(spheroid(r=r,style=style,circum=false))
               : circum && style=="aligned" ?
                      let(
-                         orig_sphere = spheroid(r,"orig",circum=false),
+                         orig_sphere = spheroid(r=r,style="orig",circum=false),
                          dualvert = _dual_vertices(orig_sphere),
                          culledvert = zrot(360/hsides/2,
                                            [dualvert[0],
@@ -3445,28 +4791,21 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
                                    spherical_to_xyz(r, theta, phi),
                            spherical_to_xyz(r, 0, 180)
                          ]
-              : style=="octa"?
-                      let(
-                           meridians = [
-                                        1,
-                                        for (i = [1:1:octa_steps]) i*4,
-                                        for (i = [octa_steps-1:-1:1]) i*4,
-                                        1,
-                                       ]
-                      )
-                      [
-                       for (i=idx(meridians), j=[0:1:meridians[i]-1])
-                           spherical_to_xyz(r, j*360/meridians[i], i*180/(len(meridians)-1))
-                      ]
               : assert(in_list(style,["orig","aligned","stagger","octa","icosa"])),
         lv = len(verts),
         faces = circum && style=="stagger" ?
                      let(ptcount=2*hsides)
+                     vsides==2 ? [
+                         [for(i=[ptcount-2:-2:0]) i],
+                         for(j=[0:1:hsides-1])
+                             [2*j, (2*j+2)%ptcount, (2*j+3)%ptcount, 2*j+1],
+                         [for(i=[1:2:ptcount-1]) i]
+                     ] :
                      [
                        [for(i=[ptcount-2:-2:0]) i],
                        for(j=[0:hsides-1])
                            [j*2, (j*2+2)%ptcount,ptcount+(j*2+2)%ptcount,ptcount+(j*2+3)%ptcount,ptcount+j*2],
-                       for(i=[1:vsides-3])
+                       for(i=[1:1:vsides-3])
                            let(base=ptcount*i)
                            for(j=[0:hsides-1])
                                i%2==0 ? [base+2*j, base+(2*j+1)%ptcount, base+(2*j+2)%ptcount,
@@ -3499,52 +4838,16 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
                                  ]
                            )
                      ]
-              : style=="orig"? [
-                                [for (i=[0:1:hsides-1]) hsides-i-1],
-                                [for (i=[0:1:hsides-1]) lv-hsides+i],
-                                for (i=[0:1:vsides-2], j=[0:1:hsides-1])
-                                    each [
-                                          [(i+1)*hsides+j, i*hsides+j, i*hsides+(j+1)%hsides],
-                                          [(i+1)*hsides+j, i*hsides+(j+1)%hsides, (i+1)*hsides+(j+1)%hsides],
-                                    ]
-                               ]
-              : /*style=="octa"?*/
-                     let(
-                         meridians = [
-                                      0, 1,
-                                      for (i = [1:1:octa_steps]) i*4,
-                                      for (i = [octa_steps-1:-1:1]) i*4,
-                                      1,
-                                     ],
-                         offs = cumsum(meridians),
-                         pc = last(offs)-1,
-                         os = octa_steps * 2
-                     )
-                     [
-                      for (i=[0:1:3]) [0, 1+(i+1)%4, 1+i],
-                      for (i=[0:1:3]) [pc-0, pc-(1+(i+1)%4), pc-(1+i)],
-                      for (i=[1:1:octa_steps-1])
-                          let(m = meridians[i+2]/4)
-                          for (j=[0:1:3], k=[0:1:m-1])
-                              let(
-                                  m1 = meridians[i+1],
-                                  m2 = meridians[i+2],
-                                  p1 = offs[i+0] + (j*m1/4 + k+0) % m1,
-                                  p2 = offs[i+0] + (j*m1/4 + k+1) % m1,
-                                  p3 = offs[i+1] + (j*m2/4 + k+0) % m2,
-                                  p4 = offs[i+1] + (j*m2/4 + k+1) % m2,
-                                  p5 = offs[os-i+0] + (j*m1/4 + k+0) % m1,
-                                  p6 = offs[os-i+0] + (j*m1/4 + k+1) % m1,
-                                  p7 = offs[os-i-1] + (j*m2/4 + k+0) % m2,
-                                  p8 = offs[os-i-1] + (j*m2/4 + k+1) % m2
-                              )
-                              each [
-                                    [p1, p4, p3],
-                                    if (k<m-1) [p1, p2, p4],
-                                    [p5, p7, p8],
-                                    if (k<m-1) [p5, p8, p6],
-                                   ],
-                     ]
+              : style=="orig"?
+                  [
+                      [for (i=[0:1:hsides-1]) hsides-i-1],
+                      [for (i=[0:1:hsides-1]) lv-hsides+i],
+                      for (i=[0:1:vsides-2], j=[0:1:hsides-1]) each [
+                          [(i+1)*hsides+j, i*hsides+j, i*hsides+(j+1)%hsides],
+                          [(i+1)*hsides+j, i*hsides+(j+1)%hsides, (i+1)*hsides+(j+1)%hsides],
+                      ]
+                  ]
+              : assert(in_list(style,["orig","aligned","stagger","octa","icosa"]))
     ) [reorient(anchor,spin,orient, r=r, p=verts), faces];
 
 
@@ -3555,20 +4858,22 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
 // Topics: Shapes (3D), Attachable, VNF Generators
 // See Also: spheroid(), cyl()
 //
-// Usage: As Module
-//   torus(r_maj|d_maj, r_min|d_min, [center], ...) [ATTACHMENTS];
-//   torus(or|od, ir|id, ...) [ATTACHMENTS];
-//   torus(r_maj|d_maj, or|od, ...) [ATTACHMENTS];
-//   torus(r_maj|d_maj, ir|id, ...) [ATTACHMENTS];
-//   torus(r_min|d_min, or|od, ...) [ATTACHMENTS];
-//   torus(r_min|d_min, ir|id, ...) [ATTACHMENTS];
-// Usage: As Function
-//   vnf = torus(r_maj|d_maj, r_min|d_min, [center], ...);
-//   vnf = torus(or|od, ir|id, ...);
-//   vnf = torus(r_maj|d_maj, or|od, ...);
-//   vnf = torus(r_maj|d_maj, ir|id, ...);
-//   vnf = torus(r_min|d_min, or|od, ...);
-//   vnf = torus(r_min|d_min, ir|id, ...);
+// Usage: As a Module
+//   torus(r_maj, r_min, [center], ...) [ATTACHMENTS];
+//   torus(r_maj=|d_maj=, r_min=|d_min=, [center=], ...) [ATTACHMENTS];
+//   torus(or=|od=, ir=|id=, ...) [ATTACHMENTS];
+//   torus(r_maj=|d_maj=, or=|od=, ...) [ATTACHMENTS];
+//   torus(r_maj=|d_maj=, ir=|id=, ...) [ATTACHMENTS];
+//   torus(r_min=|d_min=, or=|od=, ...) [ATTACHMENTS];
+//   torus(r_min=|d_min=, ir=|id=, ...) [ATTACHMENTS];
+// Usage: As a Function
+//   vnf = torus(r_maj, r_min, [center], ...);
+//   vnf = torus(r_maj=|d_maj=, r_min=|d_min=, [center=], ...);
+//   vnf = torus(or=|od=, ir=|id=, ...);
+//   vnf = torus(r_maj=|d_maj=, or=|od=, ...);
+//   vnf = torus(r_maj=|d_maj=, ir=|id=, ...);
+//   vnf = torus(r_min=|d_min=, or=|od=, ...);
+//   vnf = torus(r_min=|d_min=, ir=|id=, ...);
 //
 // Description:
 //   Creates an attachable toroidal shape.
@@ -3603,7 +4908,7 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
 // Arguments:
 //   r_maj = major radius of torus ring. (use with 'r_min', or 'd_min')
 //   r_min = minor radius of torus ring. (use with 'r_maj', or 'd_maj')
-//   center = If given, overrides `anchor`.  A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.  Default: `anchor=CENTER`
 //   ---
 //   d_maj  = major diameter of torus ring. (use with 'r_min', or 'd_min')
 //   d_min = minor diameter of torus ring. (use with 'r_maj', or 'd_maj')
@@ -3630,10 +4935,14 @@ function spheroid(r, style="aligned", d, circum=false, anchor=CENTER, spin=0, or
 
 module torus(
     r_maj, r_min, center,
-    d_maj, d_min,
+    _named, d_maj, d_min,
     or, od, ir, id,
     anchor, spin=0, orient=UP
 ) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    dummy =
+      assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+      assert(num_defined([anchor,center])<2,"\nCannot give both anchor and center");
     _or = get_radius(r=or, d=od, dflt=undef);
     _ir = get_radius(r=ir, d=id, dflt=undef);
     _r_maj = get_radius(r=r_maj, d=d_maj, dflt=undef);
@@ -3650,9 +4959,9 @@ module torus(
     anchor = get_anchor(anchor, center, BOT, CENTER);
     attachable(anchor,spin,orient, r=(maj_rad+min_rad), l=min_rad*2) {
         rotate_extrude(convexity=4) {
-            right_half(s=min_rad*2, planar=true)
-                right(maj_rad)
-                    circle(r=min_rad);
+            if (min_rad <= maj_rad) right(maj_rad) circle(r=min_rad);
+            else right_half(s=2*(maj_rad+min_rad), planar=true)
+                   right(maj_rad) circle(r=min_rad);
         }
         children();
     }
@@ -3661,10 +4970,14 @@ module torus(
 
 function torus(
     r_maj, r_min, center,
-    d_maj, d_min,
+    _named, d_maj, d_min,
     or, od, ir, id,
     anchor, spin=0, orient=UP
-) = let(
+) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
+    assert(num_defined([anchor,center])<2,"\nCannot give both anchor and center")
+    assert(is_undef(center) || is_bool(center), "\ncenter must be boolean.")
+    let(
     _or = get_radius(r=or, d=od, dflt=undef),
     _ir = get_radius(r=ir, d=id, dflt=undef),
     _r_maj = get_radius(r=r_maj, d=d_maj, dflt=undef),
@@ -3687,7 +5000,7 @@ function torus(
         right_half(p=right(maj_rad, p=circle(r=min_rad)))[0],
     profile = xrot(90, p=path3d(xyprofile)),
     vnf = vnf_vertex_array(
-        points=[for (a=[0:maj_step:360-EPSILON]) zrot(a, p=profile)],
+        points=[for (a=[0:maj_step:360-_EPSILON]) zrot(a, p=profile)],
         caps=false, col_wrap=true, row_wrap=true, reverse=true
     )
 ) reorient(anchor,spin,orient, r=(maj_rad+min_rad), l=min_rad*2, p=vnf);
@@ -3726,6 +5039,9 @@ function torus(
 //   cap_h = If given, height above center where the shape will be truncated. Default: `undef` (no truncation)
 //   ---
 //   circum = produce a circumscribing teardrop shape.  Default: false
+//   bot_corner = create a bottom corner the specified distance below the given radius.  Default: 0
+//   bot_corner1 = Bottom-corner distance below the circular radius at the front end. Overrides bot_corner.
+//   bot_corner2 = Bottom-corner distance below the circular radius at the back end. Overrides bot_corner.
 //   r1 = Radius of circular portion of the front end of the teardrop shape.
 //   r2 = Radius of circular portion of the back end of the teardrop shape.
 //   d = Diameter of circular portion of the teardrop shape.
@@ -3736,7 +5052,7 @@ function torus(
 //   chamfer = Specifies size of chamfer as distance along the bottom and top faces.  Default: 0
 //   chamfer1 = Specifies size of chamfer on bottom as distance along bottom face.  Default: 0
 //   chamfer2 = Specifies size of chamfer on top as distance along top face.  Default: 0
-//   realign = Passes realign option to teardrop2d, which shifts face alignment.  Default: false
+//   realign = if true, bottom of teardrop is flat; if false, bottom of teardrop is a point.  Default: false
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
@@ -3781,13 +5097,16 @@ function torus(
 //            inside=true, shiftout=.1, spin=90)
 //       tag("remove")teardrop(d=4, l=10);
 
-module teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2, l, length, height, circum=false, realign=false,
+module teardrop(h, r, ang=45, cap_h, _named, r1, r2, d, d1, d2, cap_h1, cap_h2, l, length, height, circum=false, realign=false,
                 chamfer, chamfer1, chamfer2,anchor=CENTER, spin=0, orient=UP, bot_corner1, bot_corner2, bot_corner=0)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     length = one_defined([l, h, length, height],"l,h,length,height");
     dummy=assert(is_finite(length) && length>0, "\nlength must be positive.");
     r1 = get_radius(r=r, r1=r1, d=d, d1=d1);
     r2 = get_radius(r=r, r1=r2, d=d, d1=d2);
+    cap_h1 = first_defined([cap_h1,cap_h]);
+    cap_h2 = first_defined([cap_h2,cap_h]);
     tip_y1 = r1/cos(90-ang);
     tip_y2 = r2/cos(90-ang);
     _cap_h1 = min(default(cap_h1, tip_y1), tip_y1);
@@ -3807,8 +5126,9 @@ module teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2, l, lengt
 }
 
 
-function teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamfer, chamfer1, chamfer2, circum=false, realign=false, bot_corner1, bot_corner2, bot_corner=0,
+function teardrop(h, r, ang=45, cap_h, _named, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamfer, chamfer1, chamfer2, circum=false, realign=false, bot_corner1, bot_corner2, bot_corner=0,
                   l, length, height, anchor=CENTER, spin=0, orient=UP) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 4 are accepted)") :
     let(
         r1 = get_radius(r=r, r1=r1, d=d, d1=d1, dflt=1),
         r2 = get_radius(r=r, r1=r2, d=d, d1=d2, dflt=1),
@@ -3835,8 +5155,8 @@ function teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamf
           assert(bot_corner2==0 || bot_corner2>=chamfer2, "\nchamfer2 doesn't work with bottom corner: must have chamfer2 <= bot_corner2")
           assert(bot_corner1==0 || bot_corner1>chamfer1 || sides%2==(realign?1:0), 
                  str("\nWith chamfer1==bot_corner1 and realign=",realign," must have ",realign?"odd":"even"," number of sides, but sides=",sides))
-          assert(is_undef(cap_h1) || cap_h1-chamfer1 > r1*sin(ang), "\nchamfer1 is too big to work with the specified cap_h1.")
-          assert(is_undef(cap_h2) || cap_h2-chamfer2 > r2*sin(ang), "\nchamfer2 is too big to work with the specified cap_h2."),
+          assert(is_undef(cap_h1) || cap_h1-chamfer1 > r1*sin(ang)-_EPSILON, "chamfer1 is too big to work with the specified cap_h1")
+          assert(is_undef(cap_h2) || cap_h2-chamfer2 > r2*sin(ang)-_EPSILON, "chamfer2 is too big to work with the specified cap_h2"),
         cprof1 = r1==chamfer1 ? repeat([0,0],len(profile1))
                               : teardrop2d(r=r1-chamfer1, ang=ang, cap_h=u_add(cap_h1,-chamfer1), bot_corner=bot_corner1==0?0:bot_corner1-chamfer1,
                                            $fn=sides, circum=circum, realign=realign,_extrapt=true),
@@ -3857,7 +5177,7 @@ function teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamf
             ],
             caps=true, col_wrap=true, reverse=true
         )
-    ) reorient(anchor,spin,orient, r1=r1, r2=r2, l=l, axis=BACK, anchors=anchors, p=vnf);
+    ) reorient(anchor,spin,orient, r1=r1, r2=r2, l=length, axis=BACK, anchors=anchors, p=vnf);
 
 
 // Function&Module: onion()
@@ -3879,7 +5199,7 @@ function teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamf
 //   cap_h = If given, height above sphere center to truncate teardrop shape.  Default: `undef` (no truncation)
 //   ---
 //   circum = set to true to circumscribe the specified radius/diameter.  Default: False
-//   realign = adjust point alignment to determine if bottom is flat or pointy.  Default: False
+//   realign = if false then the bottom is a point.  If true then the bottom is a flat face.  Default: False
 //   d = diameter of spherical portion of bottom.
 //   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
@@ -3906,11 +5226,13 @@ function teardrop(h, r, ang=45, cap_h, r1, r2, d, d1, d2, cap_h1, cap_h2,  chamf
 // Example: Standard Connectors
 //   onion(d=30, ang=30, cap_h=20) show_anchors();
 
-module onion(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CENTER, spin=0, orient=UP)
+module onion(r, ang=45, cap_h, _named, d, circum=false, realign=false, anchor=CENTER, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
     r = get_radius(r=r, d=d, dflt=1);
     xyprofile = teardrop2d(r=r, ang=ang, cap_h=cap_h, circum=circum, realign=realign);
-    tip_h = max(column(xyprofile,1));
+    uncapped = is_undef(cap_h) ? xyprofile : teardrop2d(r=r, ang=ang, circum=circum, realign=realign);
+    tip_h = max(column(uncapped,1));
     _cap_h = min(default(cap_h,tip_h), tip_h);
     anchors = [
         ["cap", [0,0,_cap_h], UP, 0],
@@ -3928,12 +5250,14 @@ module onion(r, ang=45, cap_h, d, circum=false, realign=false, anchor=CENTER, sp
 }
 
 
-function onion(r, ang=45, cap_h, d, anchor=CENTER, spin=0, orient=UP) =
+function onion(r, ang=45, cap_h, _named, d, anchor=CENTER, spin=0, orient=UP, circum=false, realign=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
     let(
         r = get_radius(r=r, d=d, dflt=1),
-        xyprofile = right_half(p=teardrop2d(r=r, ang=ang, cap_h=cap_h))[0],
+        xyprofile = right_half(p=teardrop2d(r=r, ang=ang, cap_h=cap_h, circum=circum, realign=realign))[0],
         profile = xrot(90, p=path3d(xyprofile)),
-        tip_h = max(column(xyprofile,1)),
+        uncapped = is_undef(cap_h) ? xyprofile : teardrop2d(r=r, ang=ang, circum=circum, realign=realign),
+        tip_h = max(column(uncapped,1)),
         _cap_h = min(default(cap_h,tip_h), tip_h),
         anchors = [
             ["cap", [0,0,_cap_h], UP, 0],
@@ -3942,7 +5266,7 @@ function onion(r, ang=45, cap_h, d, anchor=CENTER, spin=0, orient=UP) =
         sides = segs(r),
         step = 360 / sides,
         vnf = vnf_vertex_array(
-            points=[for (a = [0:step:360-EPSILON]) zrot(a, p=profile)],
+            points=[for (a = [0:step:360-_EPSILON]) zrot(a, p=profile)],
             caps=false, col_wrap=true, row_wrap=true, reverse=true
         )
     ) reorient(anchor,spin,orient, r=r, anchors=anchors, p=vnf);
@@ -3956,7 +5280,7 @@ function onion(r, ang=45, cap_h, d, anchor=CENTER, spin=0, orient=UP) =
 // Topics: Attachments, Text
 // See Also: path_text(), text() 
 // Usage:
-//   text3d(text, [h], [size], [font], [language=], [script=], [direction=], [atype=], [anchor=], [spin=], [orient=]);
+//   text3d(text, [h], [size], [font], [em=], [spacing=], [center=], [language=], [script=], [direction=], [atype=], [anchor=], [spin=], [orient=]);
 // Description:
 //   Creates a 3D text block that supports anchoring and single-parameter attachment to attachable objects.  You cannot attach children to text.
 //   .
@@ -3985,13 +5309,14 @@ function onion(r, ang=45, cap_h, d, anchor=CENTER, spin=0, orient=UP) =
 //   size = The font is created at this size divided by 0.72.   Default: 10
 //   font = Font to use.  Default: "Liberation Sans" (standard OpenSCAD default)
 //   ---
+//   em = Set the standard font size (the em) to this value without scaling by 0.72  
 //   spacing = The relative spacing multiplier between characters.  Default: `1.0`
 //   direction = The text direction.  `"ltr"` for left to right.  `"rtl"` for right to left. `"ttb"` for top to bottom. `"btt"` for bottom to top.  Default: `"ltr"`
 //   language = The language the text is in.  Default: `"en"`
 //   script = The script the text is in.  Default: `"latin"`
 //   atype = Change vertical center between "baseline" and "ycenter".  Default: "baseline"
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"baseline"`
-//   center = Center the text.  Equivalent to `atype="center", anchor=CENTER`.  Default: false
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `LEFT`
+//   center = Center the text.  Equivalent to `atype="ycenter", anchor=CENTER`.  Default: false
 //   spin = Rotate this many degrees around the Z axis.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
 // Anchor Types:
@@ -4004,14 +5329,18 @@ function onion(r, ang=45, cap_h, d, anchor=CENTER, spin=0, orient=UP) =
 //   text3d("Fogmobar", h=2, anchor=CENTER, atype="ycenter");
 //   text3d("Fogmobar", h=2, anchor=RIGHT);
 //   text3d("Fogmobar", h=2, anchor=RIGHT+BOT, atype="ycenter");
-module text3d(text, h, size=10, font, spacing=1.0, direction="ltr", language="en", script="latin",
-              height, thickness, atype, center=false,
+module text3d(text, h, size, font, _named, spacing=1.0, direction="ltr", language="en", script="latin",
+              height, thickness, atype, center=false, em,
               anchor, spin=0, orient=UP) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     no_children($children);
     h = one_defined([h,height,thickness],"h,height,thickness",dflt=1);
-    assert(is_undef(atype) || in_list(atype,["ycenter","baseline"]), "\natype must be \"ycenter\" or \"baseline\".");
-    assert(is_bool(center));
-    assert(is_undef($attach_to),"\ntext3d() does not support parent-child anchor attachment with two parameters.");
+    checks = 
+        assert(is_undef(atype) || in_list(atype,["ycenter","baseline"]), "\natype must be \"ycenter\" or \"baseline\".")
+        assert(is_bool(center))
+        assert(is_undef($attach_to),"\ntext3d() does not support parent-child anchor attachment with two parameters.")
+        assert(num_defined([size,em])<2, "Cannot give both \"size\" and \"em\"");
+    size = first_defined([size, u_mul(em,0.72), 10]);
     atype = default(atype, center?"ycenter":"baseline");
     anchor = default(anchor, center?CENTER:LEFT);
     geom = attach_geom(size=[size,size,h]);
@@ -4031,7 +5360,7 @@ module text3d(text, h, size=10, font, spacing=1.0, direction="ltr", language="en
         $parent_size   = _attach_geom_size(geom);
         $attach_to   = undef;
         if (_is_shown()) {
-            _color($color) _show_ghost() {
+            _color($color[0],$color[1]) _show_ghost() {
                 linear_extrude(height=h, center=true)
                     _text(
                         text=text, size=size, font=font,
@@ -4064,8 +5393,10 @@ function _cut_interp(pathcut, path, data) =
 // SynTags: Geom
 // Topics: Text, Paths, Paths (2D), Paths (3D), Path Generators, Path Generators (2D)
 // See Also, text(), text2d()
-// Usage:
-//   path_text(path, text, [size], [thickness], [font], [lettersize=], [offset=], [reverse=], [normal=], [top=], [textmetrics=], [kern=])
+// Usage: Along a 2D path
+//   path_text(path, text, size, [font=], [lettersize=], [center=], [top=], [textmetrics=], [valign=], [kern=], [language=], [script=]);
+// Usage: Along a 3D path
+//   path_text(path, text, size, [thickness], [font], [lettersize=], [offset=], [reverse=], [normal=|top=], [center=], [textmetrics=], [valign=], [kern=], [language=], [script=]);
 // Description:
 //   Place the text letter by letter onto the specified path using textmetrics (if available and requested)
 //   or user specified letter spacing.  The path can be 2D or 3D.  In 2D the text appears along the path with letters upright
@@ -4176,6 +5507,17 @@ function _cut_interp(pathcut, path, data) =
 //     cyl(r=25, h=20, $fn=120);
 //     path_text(path, "A sine wave wiggles", font="Liberation Mono", lettersize=5/1.2, size=5, normal=normal);
 //   }
+// Example(3D,NoScales): Here we compute a circular path on a cone and also the normal vectors in order to deboss text on the cone.  This example uses textmetrics, which requires a development version
+//   pts = 100;
+//   r1=30;  r2=20;  h=10;
+//   rmean = (r1+r2)/2;
+//   normal = unit([h,0,r1-r2]);
+//   path = [for(ang=lerpn(-140,50,pts,endpoint=false)) zrot(ang,[rmean,0,0])];
+//   normals = [for(ang=lerpn(-140,50,pts,endpoint=false)) zrot(ang,normal)];
+//   difference(){
+//     cyl(r1=r1,r2=r2,h=h,$fn=pts);
+//     path_text(path,font="Times","This is some text on a cone", size=4,normal=normals, textmetrics=true);
+//   }
 // Example(3D,Med,NoScales): The path center of curvature changes, and the text flips.
 //   path =  zrot(-120,p=path3d( concat(arc(100, r=25, angle=[0,90]), back(50,p=arc(100, r=25, angle=[268, 180])))));
 //   color("red")stroke(path,width=.2);
@@ -4194,9 +5536,10 @@ function _cut_interp(pathcut, path, data) =
 //   kern = [1,1.2,1,1,.3,-.2,1,0,.8,1,1.1];
 //   path_text(path, "Example text", font="Liberation Mono", size=5, lettersize = 5/1.2, kern=kern, normal=UP);
 
-module path_text(path, text, font, size, thickness, lettersize, offset=0, reverse=false, normal, top, center=false,
+module path_text(path, text, size, thickness, font, _named, lettersize, offset=0, reverse=false, normal, top, center=false,
                  textmetrics=false, kern=0, height,h, valign="baseline", language, script)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 5 are accepted)");
   no_children($children);
   dummy2=assert(is_path(path,[2,3]),"\nMust supply a 2d or 3d path.")
          assert(num_defined([normal,top])<=1, "\nCannot define both \"normal\" and \"top\".")
@@ -4240,8 +5583,8 @@ module path_text(path, text, font, size, thickness, lettersize, offset=0, revers
                      table = [
                               ["baseline", 0],
                               ["top", -ascent],
-                              ["bottom", descent],
-                              ["center", (descent-ascent)/2]
+                              ["bottom", -descent],
+                              ["center", -(ascent+descent)/2]
                              ],
                      match = [for(i=idx(table)) if (starts_with(valign,table[i][0])) i]
                 )
@@ -4258,7 +5601,7 @@ module path_text(path, text, font, size, thickness, lettersize, offset=0, revers
   usetop = is_def(top);
   normpts = is_undef(normal) ? (reverse?1:-1)*column(pts,3) : _cut_interp(pts,path, normal);
   toppts = is_undef(top) ? undef : _cut_interp(pts,path,top);
-  attachable(){
+  attachable(no_children=true){
     for (i = idx(text)) {
       tangent = pts[i][2];
       checks =
@@ -4287,13 +5630,12 @@ module path_text(path, text, font, size, thickness, lettersize, offset=0, revers
             frame_map(
               x=point3d(tangent-adjustment),
               y=point3d(usetop ? toppts[i] : -normpts[i])
-            ) left(lsize[i]/2) {
+            ) back(vadjustment) left(lsize[i]/2) {
                 text(text[i], font=font, size=size, language=language, script=script);
             }
         }
       }
     }
-    union();
   }
 }
 
@@ -4330,7 +5672,7 @@ module path_text(path, text, font, size, thickness, lettersize, offset=0, revers
 //   d = Diameter of the fillet.
 //   d1 = Bottom diameter of fillet.
 //   d2 = Top diameter of fillet.
-//   excess = Extra size for the fillet.  Defaults: .1
+//   excess = Extra size for the fillet.  Default: .01
 //   rounding = Radius of roundong along ends.  Default: 0
 //   rounding1 = Radius of rounding along bottom end
 //   rounding2 = Radius of rounding along top end
@@ -4380,17 +5722,14 @@ module path_text(path, text, font, size, thickness, lettersize, offset=0, revers
 //      cuboid([22,22,2]);
 //  }
 
-module interior_fillet(l=1.0, r, ang=90, overlap=0.01, d, length, h, height, anchor=CENTER, spin=0, orient=UP)
-{
-    deprecate("fillet");
-    fillet(l,r,ang,overlap,d,length,h,height,anchor,spin,orient);
-}
+
 
 
 function fillet(l, r, ang, r1, r2, d, d1, d2, excess=0.1, anchor=CENTER, spin=0, orient=UP, h,height,length) = no_function("fillet");
-module fillet(l, r, ang, r1, r2, excess=0.01, d1, d2,d,length, h, height, anchor=CENTER, spin=0, orient=UP,
+module fillet(l, r, ang, _named, r1, r2, excess=0.01, d1, d2,d,length, h, height, anchor=CENTER, spin=0, orient=UP,
                                         rounding,rounding1,rounding2,chamfer,chamfer1,chamfer2)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
   ang = first_defined([ang, u_add(u_mul($edge_angle,-1),180), 90]);
   //echo(ang,180-$edge_angle);
   rounding_edge_mask(l=l, r1=r1, r2=r2, ang=ang, excess=excess, d1=d1, d2=d2,d=d,r=r,length=length, h=h, height=height,
@@ -4433,17 +5772,15 @@ module fillet(l, r, ang, r1, r2, excess=0.01, d1, d2,d,length, h, height, anchor
 //   y = A list or range of values for y
 //   ---
 //   zclip = A vector `[zmin,zmax]' that constrains the output of function to these bounds. Cannot be used with `zspan`.
-//   zspan = Rescale and shift the function values so the minimum value of f appears at zspan[0] and the maximum at zspan[1].  Cannot be used with `zclip`.
+//   zspan = Rescale and shift the function values so the minimum value of f appears at zspan[0] and the maximum at zspan[1].  
 //   base = Amount of extra thickness to add at the bottom of the model.  If set to zero, produce a non-manifold zero-thickness VNF.  Default: 1
 //   style = {{vnf_vertex_array()}} style used to triangulate heightfield textures.  Default: "default"
-//   convexity = Max number of times a line could intersect a wall of the surface being formed. Module only.  Default: 10
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
-//   spin = Rotate this many degrees around the Z axis.  See [spin](attachments.scad#subsection-spin).  Default: `0`
-//   orient = Vector to rotate top toward.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
+//   convexity = Max number of times a line could intersect a wall of the surface being formed. Module only.  Default: 4
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"origin"`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin. See [orient](attachments.scad#subsection-orient).  Default: `UP`
 //   atype = Select "hull" or "intersect" anchor type.  Default: "hull"
-//   cp = Centerpoint for determining intersection anchors or centering the shape.  Determines the base of the anchor vector.  Can be "centroid", "mean", "box" or a 3D point.  Default: "centroid"
+//   cp = Centerpoint for determining intersection anchors or centering the shape.  Determines the base of the anchor vector.  Can be "centroid", "mean", "box" or a 3D point.  Default: "box"
 // Anchor Types:
 //   "hull" = Anchors to the virtual convex hull of the shape.
 //   "intersect" = Anchors to the surface of the shape.
@@ -4468,10 +5805,15 @@ module fillet(l, r, ang, r1, r2, excess=0.01, d1, d2,d,length, h, height, anchor
 //   f = function(x,y) 10*(sin(20*x)^2+cos(20*y)^2)/norm([2*x,y]);
 //   plot3d(f, [10:.3:40], [4:.3:37],zspan=[0,25],anchor=BOT);
 
-module plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, atype="hull", cp="box", convexity=4, style="default")
-   vnf_polyhedron(plot3d(f,x,y,zclip, zspan,base, style=style), atype=atype, orient=orient, anchor=anchor, cp=cp, convexity=convexity) children();
+module plot3d(f,x,y,_named, zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, atype="hull", cp="box", convexity=4, style="default")
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    vnf_polyhedron(plot3d(f=f,x=x,y=y,zclip=zclip, zspan=zspan,base=base, style=style), atype=atype, orient=orient, spin=spin, anchor=anchor, cp=cp, convexity=convexity) children();
+}
    
-function plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, atype="hull", cp="box", style="default") =
+function plot3d(f,x,y,_named, zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, atype="hull", cp="box", style="default") =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
+   assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be hull or intersect.")
    assert(is_finite(base) && base>=0, "\nbase must be a nonnegative number.")
    assert(is_vector(x) || valid_range(x), "\nx must be a vector or nonempty range.")
    assert(is_vector(y) || valid_range(y), "\ny must be a vector or nonempty range.")
@@ -4487,24 +5829,24 @@ function plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, 
        minval = min(column(flatten(data),2)),
        maxval = max(column(flatten(data),2)),
        sdata = is_undef(zspan) ? data
-             : let(
+              : assert(maxval>minval, "\nCannot rescale constant plot data with zspan.")
+               let(
                     scale = (zspan[1]-zspan[0])/(maxval-minval)
                )
                [for(row=data) [for (entry=row) [entry.x,entry.y,scale*(entry.z-minval)+zspan[0]]]]
    )
-   base==0 ? vnf_vertex_array(sdata,style=style)
- : 
    let(
-       minval = min(column(flatten(sdata),2)),
-       maxval = max(column(flatten(sdata),2)),
-       bottom = is_def(zspan) ? zspan[0]-base : minval-base,
-       data = [ [for(p=sdata[0]) [p.x,p.y,bottom]],
-                each sdata,
-                [for(p=last(sdata)) [p.x,p.y,bottom]]
-              ],
-       vnf = vnf_vertex_array(transpose(data), col_wrap=true, caps=true, style=style)
-   )
-   reorient(anchor,spin,orient, vnf=vnf, p=vnf);
+       vnf = base==0 ? vnf_vertex_array(sdata,style=style)
+           : let(
+               minval = min(column(flatten(sdata),2)),
+               bottom = is_def(zspan) ? zspan[0]-base : minval-base,
+               data = [
+                   [for(p=sdata[0]) [p.x,p.y,bottom]],
+                   each sdata,
+                   [for(p=last(sdata)) [p.x,p.y,bottom]]
+               ]
+             ) vnf_vertex_array(transpose(data), col_wrap=true, caps=true, style=style, reverse=true)
+   ) reorient(anchor,spin,orient, vnf=vnf, p=vnf, cp=cp, extent=atype=="hull");
 
 
 
@@ -4513,13 +5855,15 @@ function plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, 
 // SynTags: Geom, VNF
 // Topics: Function Plotting
 // See Also: plot3d()
-// Usage: To create a cylinder or cone (by angle)
-//   plot_revolution(f, angle, z, [r=/d=] [r1=/d1], [r2=/d2=], [rclip=], [rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
-// Usage: To create a cylinder or cone (by arclength)
-//   plot_revolution(f, arclength=, z=, [r=/d=] [r1=/d1], [r2=/d2=], [rclip=], [rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
-// Usage: To create a surface of revolution
-//   plot_revolution(f, [angle], [arclength=], path=, [rclip=], [rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
-// Usage: As Function
+// Usage: Around a cylinder
+//   plot_revolution(f, angle, z, r=|d=, [rclip=|rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
+//   plot_revolution(f, arclength=, z=, r=|d=, [rclip=|rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
+// Usage: Around a cone
+//   plot_revolution(f, angle, z, r1=|d1=, r2=|d2=, [rclip=|rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
+//   plot_revolution(f, arclength=, z=, r1=|d1=, r2=|d2=, [rclip=|rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
+// Usage: Revolving a profile
+//   plot_revolution(f, angle=|arclength=, path=, [rclip=|rspan=], [horiz=], [style=], [convexity=], ...) [ATTACHMENTS];
+// Usage: As a Function
 //   vnf = plot_revolution(...);
 // Description:
 //   Given a function literal, `f`, sets `r=f(theta,z)` over a range of theta and z values, and uses the
@@ -4560,13 +5904,12 @@ function plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, 
 //   r2 / d2 = radius or diameter of top end (not allowed with `path`)
 //   arclength = list or range of arc length values where the function is calculated 
 //   path = path to revolve to produce the shape.  (If omitted you must supply cylinder parameters.)
+//   horiz = If true, apply the plotted displacement radially; otherwise apply it along the profile normal. Default: false
 //   rclip = A vector `[rmin,rmax]' that constrains the output of function to these bounds, which may be infinite. Cannot be used with `rspan`.
 //   rspan = Rescale and shift the function values so the minimum value of f appears at rspan[0] and the maximum at rspan[1].  Cannot be used with `rclip`.
-//   style = {{vnf_vertex_array()}} style used to triangulate heightfield textures.  Default: "default"
-//   convexity = Max number of times a line could intersect a wall of the surface being formed. Module only.  Default: 10
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
-//   spin = Rotate this many degrees around the Z axis.  See [spin](attachments.scad#subsection-spin).  Default: `0`
-//   orient = Vector to rotate top toward.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
+//   style = {{vnf_vertex_array()}} style used to triangulate heightfield textures.  Default: "min_edge"
+//   convexity = Max number of times a line could intersect a wall of the surface being formed. Module only.  Default: 4
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `"origin"`
 //   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
 //   orient = Vector to rotate top toward, after spin. See [orient](attachments.scad#subsection-orient).  Default: `UP`
 //   atype = Select "hull" or "intersect" anchor type.  Default: "hull"
@@ -4605,20 +5948,25 @@ function plot3d(f,x,y,zclip, zspan, base=1, anchor="origin", orient=UP, spin=0, 
 //   xcopies(spacing=30)
 //     plot_revolution(g, [0:3:360], path=arc(200, r=10, angle=[-89,89]),style="min_edge", horiz=$idx==1);
 
-module plot_revolution(f,angle,z,arclength, path, rclip, rspan, horiz=false,r1,r2,r,d1,d2,d,convexity=4,
+module plot_revolution(f,angle,z,_named, arclength, path, rclip, rspan, horiz=false,r1,r2,r,d1,d2,d,convexity=4,
                          anchor="origin", orient=UP, spin=0, atype="hull", cp="centroid", style="min_edge", reverse=false)
-  vnf_polyhedron(plot_revolution(f=f,angle=angle,z=z,arclength=arclength,path=path, rclip=rclip, rspan=rspan, horiz=horiz, style=style, reverse=reverse,
-                                 r=r,d=d,r1=r1,d1=d1,r2=r2,d2=d2), anchor=anchor, orient=orient, spin=spin, atype=atype, cp=cp);
+{
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)");
+    vnf_polyhedron(plot_revolution(f=f,angle=angle,z=z,arclength=arclength,path=path, rclip=rclip, rspan=rspan, horiz=horiz, style=style, reverse=reverse,
+                                 r=r,d=d,r1=r1,d1=d1,r2=r2,d2=d2), anchor=anchor, orient=orient, spin=spin, atype=atype, cp=cp, convexity=convexity) children();
+}
  
-function plot_revolution(f,angle,z,arclength, path, rclip, rspan, horiz=false,r1,r2,r,d1,d2,d,
+function plot_revolution(f,angle,z,_named, arclength, path, rclip, rspan, horiz=false,r1,r2,r,d1,d2,d,
                          anchor="origin", orient=UP, spin=0, atype="hull", cp="centroid", style="min_edge", reverse=false) =
+    _named!=undef ? assert(false,"\nToo many positional arguments (only 3 are accepted)") :
+   assert(in_list(atype, _ANCHOR_TYPES), "\nAnchor type must be hull or intersect.")
    assert(num_defined([angle,arclength])==1, "\nMust define exactly one of angle and arclength.")
    assert(is_undef(z) || is_vector(z) || valid_range(z), "\nz must be a vector or nonempty range.")
    assert(is_undef(path) || num_defined([r1,r2,d1,d2,r,d,z])==0, "\nCannot define the z parameter or any radius or diameter parameters in combination with path.")
    assert(num_defined([rclip,rspan])<2, "\nCannot give both rclip and rspan.")
-   assert(is_undef(rclip) || (is_list(rclip) && len(rclip)==2 && is_finite(rclip[0]) && rclip[0]>0 && is_num(rclip[1])),
-          "\nrclip must be a list of two values (r[1] may be infinite).")
-   assert(is_undef(rspan) || (is_vector(rspan,2) && rspan[0]>0 && rspan[0]<rspan[1]) ,"rspan must be a 2-vector whose first entry is smaller than the second")
+   assert(is_undef(rclip) || (is_list(rclip) && len(rclip)==2 && is_num(rclip[0]) && is_num(rclip[1]) && rclip[0]<=rclip[1]),
+          "\nrclip must be an ordered pair of bounds, which may be infinite.")
+   assert(is_undef(rspan) || (is_vector(rspan,2) && rspan[0]<rspan[1]) ,"rspan must be a 2-vector whose first entry is smaller than the second")
    let(
        r1 = get_radius(r1=r1, r=r, d1=d1, d=d),
        r2 = get_radius(r1=r2, r=r, d1=d2, d=d),
@@ -4644,10 +5992,11 @@ function plot_revolution(f,angle,z,arclength, path, rclip, rspan, horiz=false,r1
        minval = min(flatten(rdata)),
        maxval = max(flatten(rdata)),
        sdata = is_undef(rspan) ? rdata
-             : let(
+              : assert(maxval>minval, "\nCannot rescale constant plot data with rspan.")
+               let(
                     scale = (rspan[1]-rspan[0])/(maxval-minval)
                )
-               [for(row=rdata) [for (entry=row) scale*(entry.z-minval)+rspan[0]]],
+               [for(row=rdata) [for (entry=row) scale*(entry-minval)+rspan[0]]],
        closed = is_def(angle) && last(thetarange)-thetarange[0]==360,
        final = [for(i=idx(path))
                   let(
@@ -4660,9 +6009,9 @@ function plot_revolution(f,angle,z,arclength, path, rclip, rspan, horiz=false,r1
                    for(j=idx(sdata[0]))
                        cylindrical_to_xyz(max(rmin,path[i].x+sdata[i][j]*normals[i].x), angscale*thetarange[j], path[i].y+sdata[i][j]*normals[i].y)
                    ]
-               ]
-   )
-   vnf_vertex_array(final, col_wrap=true, caps=true,reverse=!reverse, style=style);
+               ],
+        vnf = vnf_vertex_array(final, col_wrap=true, caps=true,reverse=!reverse, style=style)
+    ) reorient(anchor,spin,orient, vnf=vnf, p=vnf, cp=cp, extent=atype=="hull");
 
 
 
@@ -4991,16 +6340,17 @@ module cylindrical_heightfield(
 //   ruler(12,width=50,inch=true,labels=true,maxscale=0);
 //   fwd(50)ruler(300,width=50,labels=true);
 
-module ruler(length=100, width, thickness=1, depth=3, labels=false, pipscale=1/3, maxscale,
+module ruler(length=100, width, _named, thickness=1, depth=3, labels=false, pipscale=1/3, maxscale,
              colors=["black","white"], alpha=1.0, unit=1, inch=false, anchor=LEFT+BACK+TOP, spin=0, orient=UP)
 {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 2 are accepted)");
     if ($preview){
         checks =
             assert(depth<=5, "\nCannot render scales smaller than depth=5")
             assert(len(colors)==2, "\n'colors' must contain a list of exactly two colors.");
         length = inch ? INCH * length : length;
         unit = inch ? INCH*unit : unit;
-        maxscale = is_def(maxscale)? maxscale : floor(log(length/unit-EPSILON));
+        maxscale = is_def(maxscale)? maxscale : floor(log(length/unit-_EPSILON));
         scales = unit * [for(logsize = [maxscale:-1:maxscale-depth+1]) pow(10,logsize)];
         widthfactor = (1-pipscale) / (1-pow(pipscale,depth));
         width = default(width, scales[0]);
@@ -5035,7 +6385,7 @@ module ruler(length=100, width, thickness=1, depth=3, labels=false, pipscale=1/3
                                 }
                             }
                         }
-                        if (labels && scales[i]/unit+EPSILON >= 1) {
+                        if (labels && scales[i]/unit+_EPSILON >= 1) {
                             color(colors[($idx+1)%2], alpha=alpha) {
                                 linear_extrude(height=thickness+scales[i]/100, convexity=2, center=true) {
                                     back(scales[i]*.02) {
@@ -5053,7 +6403,21 @@ module ruler(length=100, width, thickness=1, depth=3, labels=false, pipscale=1/3
     }
 }
 
+module polyhedron(points, faces, convexity)
+  attachable(no_children=true){
+     if ($children>0)
+        _polyhedron(points=points, faces=faces, convexity=convexity) children();
+     else
+        _polyhedron(points=points, faces=faces, convexity=convexity);       
+  }
 
+module surface(file,center,convexity,invert)
+  attachable(no_children=true){
+    if ($children>0)
+       _surface(file=file,center=center,convexity=convexity,invert=invert) children();
+    else
+       _surface(file=file,center=center,convexity=convexity,invert=invert);
+  }
 
 
 // vim: expandtab tabstop=4 shiftwidth=4 softtabstop=4 nowrap

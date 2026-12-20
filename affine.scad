@@ -3,7 +3,13 @@
 //   Matrix math and affine transformation matrices.
 // Includes:
 //   include <BOSL2/std.scad>
+// FileTitle: Affine Matrices
+// FileSummary: Translation, rotation, scaling, reflection, and skew in 2D and 3D.
 //////////////////////////////////////////////////////////////////////
+
+_BOSL2_AFFINE = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: affine.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
+
 
 
 // Section: Affine2d 3x3 Transformation Matrices
@@ -49,7 +55,7 @@ function affine2d_identity() = ident(3);
 //   //     [0, 0,  1]
 //   //   ]
 function affine2d_translate(v=[0,0]) =
-    assert(is_vector(v),2)
+    assert(is_vector(v,2))
     [
         [1, 0, v.x],
         [0, 1, v.y],

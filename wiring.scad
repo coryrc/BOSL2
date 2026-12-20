@@ -8,7 +8,8 @@
 // FileSummary: Routed bundles of wires.
 //////////////////////////////////////////////////////////////////////
 
-include <rounding.scad>
+_BOSL2_WIRING = is_undef(_BOSL2_STD) && (is_undef(BOSL2_NO_STD_WARNING) || !BOSL2_NO_STD_WARNING) ?
+       echo("Warning: wiring.scad included without std.scad; dependencies may be missing\nSet BOSL2_NO_STD_WARNING = true to mute this warning.") true : true;
 
 
 /// Function: _hex_offset_ring()
@@ -61,20 +62,21 @@ function _hex_offsets(n, d, lev=0, arr=[]) =
 // Usage:
 //   wire_bundle(path, wires, [wirediam], [rounding], [wirenum=], [corner_steps=]);
 // Description:
-//   Returns a 3D object representing a bundle of wires that follow a given path,
+//   Creates a 3D object representing a bundle of wires that follow a given path,
 //   with the corners rounded to a given radius.  There are 17 base wire colors.
 //   If you have more than 17 wires, colors will get re-used.
 // Arguments:
 //   path = The 3D path that the wire bundle should follow.
-//   wires = The number of wires in the wire bundle.
-//   wirediam = The diameter of each wire in the bundle.
-//   rounding = The radius that the path corners will be rounded to.
+//   wires = The number of wires in the wire bundle. 
+//   wirediam = The diameter of each wire in the bundle. Default: 2
+//   rounding = The radius that the path corners will be rounded to.  Default: 10
 //   ---
-//   wirenum = The first wire's offset into the color table.
-//   corner_steps = The corner roundings in the path will be converted into this number of segments.
+//   wirenum = The first wire's offset into the color table.  Default: 0
+//   corner_steps = Use this number of segments on 90 deg corners (e.g. set `$fn` to `4*(corner_steps+1))`.  Default: 15
 // Example:
 //   wire_bundle([[50,0,-50], [50,50,-50], [0,50,-50], [0,0,-50], [0,0,0]], rounding=10, wires=13);
-module wire_bundle(path, wires, wirediam=2, rounding=10, wirenum=0, corner_steps=15) {
+module wire_bundle(path, wires, wirediam=2, rounding=10, _named, wirenum=0, corner_steps=15) {
+    _poscheck = assert(_named==undef, "\nToo many positional arguments (only 4 are accepted)");
     no_children($children);
     colors = [
         [0.2, 0.2, 0.2], [1.0, 0.2, 0.2], [0.0, 0.8, 0.0], [1.0, 1.0, 0.2],
@@ -86,14 +88,13 @@ module wire_bundle(path, wires, wirediam=2, rounding=10, wirenum=0, corner_steps
     sides = max(segs(wirediam/2), 8);
     offsets = _hex_offsets(wires, wirediam);
     rounded_path = round_corners(path, radius=rounding, $fn=(corner_steps+1)*4, closed=false);
-    attachable(){
+    attachable(no_children=true){
       for (i = [0:1:wires-1]) {
           extpath = move(offsets[i], p=circle(d=wirediam, $fn=sides));
           color(colors[(i+wirenum)%len(colors)]) {
               path_sweep(extpath, rounded_path);
           }
       }
-      union();
     }
 }
 
