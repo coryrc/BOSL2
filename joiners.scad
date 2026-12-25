@@ -1521,8 +1521,43 @@ module hirth(n, ir, or, _named, id, od, tooth_angle=60, cone_angle=0, chamfer, r
   }
 }
 
-// Asserts a solution exists when called
+// Module: cylindrical_clamp()
+// Synopsis: Builds a finned clamp for circular objects.
+// SynTags: Geom
+// Topics: Joiners, Parts
+// Usage:
+//   cylindrical_clamp(h, od, id, [fin_thick=0.4], [fin_count=3], [fin_angle=30]);
+//   cylindrical_clamp(h, od1=, od2=, id1=, id2=, ...);
+//   cylindrical_clamp(h, od, id, [shift=[dx,dy]], ...);
+// Description:
+//   Generate a clamp designed to hold a cylindrical or slightly-conical object.
+//   It uses an arrangement of fins which deform to apply pressure when the cylindrical object is inserted; thus the inner diameter must be less than the diameter of the intended object, but how much less is dependent on many factors.
+//   Based on Grip Fins Youtube video by Slant 3D: https://www.youtube.com/watch?v=yzg_NXM-NRs
+//   This is intended to be placed within a cylindrical opening.
+//   Only works when printed within overhang tolerance of vertical. Horizontally-printed should use a series of conical washer shapes.
+//   The arguments are similar to `tube`, as the fins act as a deformable tube of sorts. It currently lacks chamfering of tube, but you can intersect a tube and this.
+// Arguments:
+//   h = Distance between the bottom plane and top plane. When shift=[0,0] this the length of the fins. Default: 1
+//   or = Radius fins will attach to. Should be at least the inserted object's radius + 3*fin_thick, possibly much more, or the fins will have nowhere to bend. Default: 5
+//   ir = Inner radius fins will leave open in the middle. Default: 3
+//   ---
+//   fin_count = Number of fins. No sanity checks are given if this results in overlapping fins. Probably should be at least 3. Default: 3
+//   ir1,id1,or1,od1 = Set the inner or outer radius or diameter for the bottom fin circle. Follows same rules as `cyl`.
+//   ir2,id2,or2,od2 = Set the inner or outer radius or diameter for the top fin circle. Follows same rules as `cyl`.
+//   id,od = Alternatives to ir and or.  Follows same rules as `cyl`.
+//   fin_angle = Degrees away from the radius line (0 is straight in to center, 90 is tangent). If left unset, will pick the largest possible angle (which yields the longest possible fin). Must be 0-90 inclusive. Default: undef
+//   $slop = Increase the inner radius by $slop.
+//   fin_thick = How thick the fin will be. Must be at least the minimum line width of your printer, but that often results in a single unstable wall. Better is to be at least 2xline width (for classic wall) or 1.75xline width (for Arachne). Default: 0.4
+//   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.
+//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
+//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
+//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
+//   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
+//
+//   Improvement ideas: Add coaxial top and bottom anchors. Allow other fin direction with angles 0 to -90. Support chamfering the inner portion so it's easier to start inserting the peg. Make this a function creating vnf.
+
 function _dist2inner_for_cylindrical_clamp(angle_from_tangent, or, ir) =
+    // Asserts a solution exists when called
     is_undef(angle_from_tangent)?sqrt(pow(or,2)-pow(ir,2)):
     assert(angle_from_tangent<90)
     assert(angle_from_tangent>=0)
@@ -1536,44 +1571,8 @@ function _dist2inner_for_cylindrical_clamp(angle_from_tangent, or, ir) =
         length_from_tangent_circle_tangent_to_intersection_of_inner_circle = sqrt(pow(ir,2)-pow(tangent_circle_radius,2)),
         fin_length=length_from_starting_point_to_tangent_circle-length_from_tangent_circle_tangent_to_intersection_of_inner_circle
     )
-    //echo(tangent_circle_radius=tangent_circle_radius,length_from_starting_point_to_tangent_circle=length_from_starting_point_to_tangent_circle,length_from_tangent_circle_tangent_to_intersection_of_inner_circle=length_from_tangent_circle_tangent_to_intersection_of_inner_circle,fin_length=fin_length)
     fin_length;
 
-assert(_dist2inner_for_cylindrical_clamp(0,8,5)==3);
-
-// Module: cylindrical_clamp()
-// Synopsis: Builds a finned clamp for circular objects.
-// SynTags: Geom
-// Topics: Joiners, Parts
-// Usage:
-//   cylindrical_clamp(h, od, id, [fin_thick=0.4], [fin_count=3], [fin_angle=30]);
-//   cylindrical_clamp(h, od1=, od2=, id1=, id2=, ...);
-//   cylindrical_clamp(h, od, id, [shift=[dx,dy]], ...);
-// Description:
-//   Generate a clamp designed to hold a cylindrical or slightly-conical object.
-//   It uses an arrangement of fins which deform to apply pressure when the cylindrical object is inserted; thus the inner diameter must be less than the diameter of the intended object, but how much less is dependent on many factors.
-//   This is intended to be placed within a cylindrical opening.
-//   Only works when printed within overhang tolerance of vertical. Horizontally-printed should use a series of conical washer shapes.
-//   The arguments are similar to `tube`, as the fins act as a deformable tube of sorts. It currently lacks chamfering of tube, but you can intersect a tube and this.
-// Arguments:
-//   h = Length of fins along oriented axis. Default: 1
-//   or = Radius fins will attach to. Should be at least the inserted object's radius + 2*fin_thick or the fins will have nowhere to bend. Default: 5
-//   ir = Inner radius fins will leave open in the middle. Default: 3
-//   ---
-//   fin_count = Number of fins. No sanity checks are given if this results in overlapping fins. Probably should be at least 3. Default: 3
-//   ir1,id1,or1,od1 = Set the inner or outer radius or diameter for the bottom fin circle. Follows same rules as `cyl`.
-//   ir2,id2,or2,od2 = Set the inner or outer radius or diameter for the top fin circle. Follows same rules as `cyl`.
-//   id,od = Alternatives to ir and or.  Follows same rules as `cyl`.
-//   fin_angle = Degrees away from the radius line (0 is straight in to center, 90 is tangent). If left unset, will pick the largest possible angle (which yields the longest possible fin). Default: undef
-//   $slop = Increase the inner radius by $slop.
-//   fin_thick = How thick the fin will be. Must be at least the minimum line width of your printer, but that often results in a single unstable wall. Better is to be at least 2xline width (for classic wall) or 1.75xline width (for Arachne). Default: 0.4
-//   shift = [X,Y] amount to shift the center of the top end with respect to the center of the bottom end.
-//   center = A true value sets `anchor=CENTER`, false sets `anchor=DOWN`.
-//   anchor = Translate so anchor point is at origin (0,0,0).  See [anchor](attachments.scad#subsection-anchor).  Default: `CENTER`
-//   spin = Rotate this many degrees around the Z axis after anchor.  See [spin](attachments.scad#subsection-spin).  Default: `0`
-//   orient = Vector to rotate top toward, after spin.  See [orient](attachments.scad#subsection-orient).  Default: `UP`
-//
-//   Improvement ideas: Add coaxial top and bottom anchors. Allow other fin direction by expanding fin angle past 90
 module cylindrical_clamp(
     h=1, or, ir,
     _named, od, id,
@@ -1581,7 +1580,7 @@ module cylindrical_clamp(
     fin_count=3, fin_thick=0.4, fin_angle, shift=[0,0], center, anchor, spin=0, orient=UP) {
 
     if(!is_undef(fin_angle)) {
-        assert(fin_angle>0);
+        assert(fin_angle>=0);
         assert(fin_angle<=90);
     }
     _poscheck = assert(_named==undef, "\nToo many positional arguments (only 3 are accepted)")
@@ -1599,7 +1598,8 @@ module cylindrical_clamp(
     fin_length2 = dist2;
     actual_angle = (is_undef(fin_angle)?asin(ir1/or1):fin_angle);
 
-    // Copied from `tube`
+    // The infrastructure-related parts are copied from `tube`.
+    // This module could be considered a very fancy tube, so it should act very much like it.
     parts = [
         define_part(
             "inside",
@@ -1615,57 +1615,13 @@ module cylindrical_clamp(
     ) {
         down(h/2) skew(sxz=shift.x/h, syz=shift.y/h) zrot_copies(n=fin_count)
             fwd(or1) zrot(-actual_angle) {
-		skin([[[0,0], [fin_thick*2,0], [fin_thick, fin_length1-fin_thick/2], [0, fin_length1-fin_thick/2]],
-		      [[0,0], [fin_thick*2,0], [fin_thick, fin_length2-fin_thick/2], [0, fin_length2-fin_thick/2]]],
-		     z=[0,h], slices=0);
-		move([fin_thick/2,fin_length1-fin_thick/4,0]) skew(syz=(fin_length2-fin_length1)/h) hemicyl(h,d=fin_thick,anchor=BOT,spin=90);
+                skin([[[0,0], [fin_thick*2,0], [fin_thick, fin_length1-fin_thick/2], [0, fin_length1-fin_thick/2]],
+                      [[0,0], [fin_thick*2,0], [fin_thick, fin_length2-fin_thick/2], [0, fin_length2-fin_thick/2]]],
+                     z=[0,h], slices=0);
+                move([fin_thick/2,fin_length1-fin_thick/4,0]) skew(syz=(fin_length2-fin_length1)/h) hemicyl(h,d=fin_thick,anchor=BOT,spin=90);
             }
       children();
     }
-}
-
-xdistribute(10) {
-  union() {
-  cylindrical_clamp(h=5,od=2,id=1.5,fin_thick=0.4,$fn=10, anchor=BOT);
-  #cyl(h=5,d=1.5,$fn=30, anchor=BOT);
-  }
-
-  cylindrical_clamp(h=5,od=2,id=1.5,fin_thick=0.4,shift=[2,-1],$fn=10) show_anchors(s=1);
-
-  union() {
-  cylindrical_clamp(h=5,od=2,id=1.5,fin_thick=0.4,shift=[2,-1],$fn=10);
-  #cyl(h=5,d=1.5,shift=[2,-1],$fn=30, anchor=BOT);
-  }
-
-  union() {
-  cylindrical_clamp(h=5,od=6,id=3,fin_thick=0.2,fin_count=7,$fn=10);
-  #tube(h=5,od=6,id=3,$fn=48);
-  }
-
-  union() {
-  cylindrical_clamp(h=5,od=4.5,id=3.8,fin_thick=0.4,fin_count=10,shift=[2,-1],$fn=10);
-  #cyl(h=5,d=3.8,shift=[2,-1],$fn=30, anchor=BOT);
-  }
-
-  union() {
-  cylindrical_clamp(h=5,od=4.5,id=3.8,fin_thick=0.2,fin_count=10,$fn=10);
-  #tube(h=5,od=4.5,id=3.8,$fn=48, anchor=BOT);
-  }
-
-  union() {
-  cylindrical_clamp(h=5,od=4.5,id=3.8,fin_thick=0.2,fin_count=10,fin_angle=20,$fn=10);
-  #tube(h=5,od=4.5,id=3.8,$fn=48, anchor=BOT);
-  }
-
-  union() {
-  cylindrical_clamp(h=5,od=4.5,id=3,fin_thick=0.2,fin_count=10,$fn=10);
-  #tube(h=5,od=4.5,id=3,$fn=48, anchor=BOT);
-  }
-
-//  union() {
-//  grip_fins(h=5,od=4.5,id=3.8,fin_thick=0.2,fin_count=10,fin_angle=20,$fn=32);
-//  #tube(h=5,od=4.5,id=3.8,$fn=48, anchor=BOT);
-//  }
 }
 
 // vim: expandtab tabstop=4 shiftwidth=4 softtabstop=4 nowrap
